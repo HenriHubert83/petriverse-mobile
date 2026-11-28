@@ -18,6 +18,23 @@ Created on 2026-11-27 under Henri's existing account:
 
 The verified owner and project ID are recorded in `app.json`. The Expo project's GitHub integration was also connected to `HenriHubert83/petriverse-mobile` on 2026-11-27. Henri then completed Apple authentication privately through standalone Expo Launch, which retained this existing project and configured managed signing and submission credentials. The intended direct workflow is development in Codex, source in GitHub, and builds/submission through Expo; Replit is optional.
 
+## Latest beta delivery record
+
+Status recorded on 2026-11-29 CET:
+
+| Item | Verified state |
+| --- | --- |
+| Version and build number | **0.1.0 (2)** |
+| Source | `phase-02-foundation`, commit `5eb043cf07aa1f6d71d927e25ea9b771dd40519c` |
+| iOS build | [74cba096-3524-49c5-b9d9-30c0475ec91d](https://expo.dev/accounts/henrihubert/projects/petriverse-mobile/builds/74cba096-3524-49c5-b9d9-30c0475ec91d), `FINISHED`, store distribution, `testflight` profile |
+| Build completion | 2026-11-29 at 00:22 CET, verified through the Expo plugin |
+| Submission | [0dbd7f2d-0364-40af-b681-13695db03a5f](https://expo.dev/accounts/henrihubert/projects/petriverse-mobile/submissions/0dbd7f2d-0364-40af-b681-13695db03a5f), `Succeeded`, verified on the Expo submission detail page |
+| Submission workflow | `01a22477-c667-7de8-8650-f161f102541b`, `Succeeded`, one job |
+| Apple destination | Existing Petriverse app `6839946727`, bundle `com.aiengineerhub.petriverse` |
+| Apple processing and device availability | Expo displays "Waiting for Apple to process this build." Build 2 installation and the device crash regression check remain unverified |
+
+The Expo plugin built the exact fixed revision, then submitted that successful build using the existing managed credentials. The release includes the Home Pond naming dialog orientation fix. No new app record, credential change, tester invitation, public App Store release or merge into `main` was performed. Open TestFlight after Apple processing and select build 2; use the existing internal group if assignment is needed. The documentation-only release-record commit after this source revision does not require a replacement binary.
+
 ## First beta delivery record
 
 Status recorded on 2026-11-27:
@@ -160,9 +177,9 @@ Henri confirmed installation and app launch for the first signed build. A comple
 
 ### Home Pond naming regression
 
-Build 0.1.0 (1) crashed on iPhone when opening the resident naming dialog. The supplied crash report shows UIKit rejecting supported orientations during native modal presentation. The dialog omitted its orientation setting and defaulted to portrait, conflicting with the landscape-only app. The development branch now explicitly allows both landscape orientations on this dialog. Device confirmation requires a new signed build; build 1 still contains the issue.
+Build 0.1.0 (1) crashed on iPhone when opening the resident naming dialog. The supplied crash report shows UIKit rejecting supported orientations during native modal presentation. The dialog omitted its orientation setting and defaulted to portrait, conflicting with the landscape-only app. Build 0.1.0 (2) explicitly allows both landscape orientations on this dialog. The corrected binary has been uploaded; device confirmation remains outstanding. Build 1 still contains the issue.
 
-In the next TestFlight build, open Home Pond, select a rescued resident and choose **Give it a name**. Check that the dialog and keyboard open in each landscape direction, enter and save a name, reopen and cancel an edit, then close and reopen the app to confirm the saved name persists. Verify this in the release build: React Native's development-only orientation fallback can mask this crash.
+In TestFlight build 0.1.0 (2), open Home Pond, select a rescued resident and choose **Give it a name**. Check that the dialog and keyboard open in each landscape direction, enter and save a name, reopen and cancel an edit, then close and reopen the app to confirm the saved name persists. Verify this in the release build: React Native's development-only orientation fallback can mask this crash.
 
 An initial local iOS Prebuild confirmed the icon, bundle settings, landscape orientations, export declaration, app privacy manifest and absence of microphone/background-audio entries. This did not run Xcode, signing, CocoaPods privacy aggregation or Apple's upload validation. The iPad full-screen flag is a compatibility setting; newer iPad windowing behavior still needs device verification.
 
