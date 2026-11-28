@@ -158,6 +158,12 @@ For another beta, use the standalone Launch route above or pull the latest devel
 
 Henri confirmed installation and app launch for the first signed build. A complete playthrough, sound, pause/resume, progress after closing and reopening the app, and native performance still need verification through TestFlight.
 
+### Home Pond naming regression
+
+Build 0.1.0 (1) crashed on iPhone when opening the resident naming dialog. The supplied crash report shows UIKit rejecting supported orientations during native modal presentation. The dialog omitted its orientation setting and defaulted to portrait, conflicting with the landscape-only app. The development branch now explicitly allows both landscape orientations on this dialog. Device confirmation requires a new signed build; build 1 still contains the issue.
+
+In the next TestFlight build, open Home Pond, select a rescued resident and choose **Give it a name**. Check that the dialog and keyboard open in each landscape direction, enter and save a name, reopen and cancel an edit, then close and reopen the app to confirm the saved name persists. Verify this in the release build: React Native's development-only orientation fallback can mask this crash.
+
 An initial local iOS Prebuild confirmed the icon, bundle settings, landscape orientations, export declaration, app privacy manifest and absence of microphone/background-audio entries. This did not run Xcode, signing, CocoaPods privacy aggregation or Apple's upload validation. The iPad full-screen flag is a compatibility setting; newer iPad windowing behavior still needs device verification.
 
 References: [Expo Launch](https://launch.dev/), [Launch's supported GitHub/browser workflow](https://launch.dev/llms-full.txt), [Expo's Launch introduction](https://expo.dev/blog/introducing-expo-launch), [Replit's integrated App Store flow](https://docs.replit.com/build/mobile-app#publish-to-the-app-store), [Replit native mobile support](https://docs.replit.com/features/artifact-types/building-mobile-apps), [Expo TestFlight submission](https://docs.expo.dev/submit/testflight/), [Expo GitHub builds](https://docs.expo.dev/build/building-from-github/), [EAS configuration](https://docs.expo.dev/eas/json/), [remote app versions](https://docs.expo.dev/build-reference/app-versions/), [EAS CLI](https://docs.expo.dev/eas/cli/).

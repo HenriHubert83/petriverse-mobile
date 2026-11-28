@@ -163,7 +163,9 @@ export function HomePondScreen({profile,onBack,onProfileChange,readOnly=false,sa
       </ScrollView>
     </View>
     <CollectionSaveNotice saving={saving} error={error} readOnly={readOnly} onRetrySave={onRetrySave}/>
-    <Modal visible={renameToken!==''} transparent animationType={reducedMotion?'none':'fade'} onRequestClose={closeRename}>
+    {/* Match the landscape-only app; iPhone modals default to portrait and abort release builds. */}
+    <Modal visible={renameToken!==''} transparent supportedOrientations={['landscape-left','landscape-right']}
+      animationType={reducedMotion?'none':'fade'} onRequestClose={closeRename}>
       <KeyboardAvoidingView style={[styles.modalShade,{paddingLeft:insets.left,paddingRight:insets.right,paddingTop:insets.top,paddingBottom:insets.bottom}]} behavior={Platform.OS==='ios'?'padding':undefined}>
         <ScrollView contentContainerStyle={styles.modalScroll} keyboardShouldPersistTaps="handled">
           <View style={styles.dialog} accessibilityViewIsModal>
