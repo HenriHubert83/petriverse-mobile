@@ -30,6 +30,7 @@
     "plugins": [
       "expo-system-ui",
       "./plugins/withAndroidGameCategory",
+      "./plugins/withAndroidSkiaBuildLimits",
       [
         "expo-audio",
         {
