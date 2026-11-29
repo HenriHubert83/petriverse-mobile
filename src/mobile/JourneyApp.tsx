@@ -13,6 +13,7 @@ import {GameScreen} from './GameScreen';
 import {FieldJournal} from './FieldJournal';
 import {HomePondScreen} from './HomePondScreen';
 import {SettingsScreen} from './SettingsScreen';
+import {PrivacyPolicyScreen} from './PrivacyPolicyScreen';
 import {DiscoveryCinema} from './DiscoveryCinema';
 import {ExperimentsScreen} from './ExperimentsScreen';
 import {AppearanceProvider,AppText as Text,AppPressable as Pressable} from './AccessibleText';
@@ -47,8 +48,8 @@ function MenuButton({label,onPress,quiet=false,disabled=false,fill=false}:{label
 export function JourneyApp(){
   const selectedColony=useRef<ColonyId>('wanderer');
   const [coordinator]=useState(()=>makeCoordinator(()=>selectedColony.current)),[preferences]=useState(()=>new PreferencesController(AsyncStorage));
-  const [,setRevision]=useState(0),[help,setHelp]=useState(false),[panel,setPanel]=useState<'journal'|'pond'|'settings'|'colonies'|'experiments'|undefined>();
-  const [panelReturn,setPanelReturn]=useState<'pond'|undefined>();
+  const [,setRevision]=useState(0),[help,setHelp]=useState(false),[panel,setPanel]=useState<'journal'|'pond'|'settings'|'privacy'|'colonies'|'experiments'|undefined>();
+  const [panelReturn,setPanelReturn]=useState<'pond'|'settings'|undefined>();
   const [film,setFilm]=useState<string|undefined>();
   useEffect(()=>{
     coordinator.attach();const unsubscribe=coordinator.subscribe(()=>setRevision(v=>v+1));
@@ -108,7 +109,9 @@ export function JourneyApp(){
   if(panel==='pond')return wrap(<HomePondScreen profile={coordinator.profile} onBack={back} onJournal={()=>{setPanelReturn('pond');setPanel('journal');}}
     onProfileChange={profileChange} reducedMotion={prefs.reducedMotion} readOnly={!coordinator.canEditProfile} saving={coordinator.saving} error={coordinator.profileError} onRetrySave={retryProfile}/>);
   if(panel==='experiments')return wrap(<ExperimentsScreen onBack={back} preferences={prefs}/>);
+  if(panel==='privacy')return wrap(<PrivacyPolicyScreen onBack={back}/>);
   if(panel==='settings')return wrap(<SettingsScreen value={prefs} onChange={patch=>{void preferences.update(patch);}} onBack={back}
+    onPrivacy={()=>{setPanelReturn('settings');setPanel('privacy');}}
     onRetry={()=>{void preferences.retry();}} error={preferences.error} saving={preferences.saving} readOnly={!preferences.writable}/>);
   if(panel==='colonies')return wrap(<View style={styles.root}><ScrollView contentContainerStyle={styles.colonyPage}>
     <Text style={styles.title}>Choose your colony</Text><Text style={styles.body}>Your discoveries and home pond stay with you across journeys.</Text>

@@ -7,12 +7,13 @@ export interface SettingsScreenProps {
   value:Readonly<Preferences>;
   onChange:(patch:PreferencesPatch)=>void;
   onBack:()=>void;
+  onPrivacy:()=>void;
   onRetry:()=>void;
   error?:string;
   saving?:boolean;
   readOnly?:boolean;
 }
-export function SettingsScreen({value,onChange,onBack,onRetry,error='',saving=false,readOnly=false}:SettingsScreenProps){
+export function SettingsScreen({value,onChange,onBack,onPrivacy,onRetry,error='',saving=false,readOnly=false}:SettingsScreenProps){
   const text=[styles.text,value.highContrast&&styles.contrastText];
   const heading=[styles.heading,value.highContrast&&styles.contrastText];
   function button(label:string,onPress:()=>void,disabled=false,selected?:boolean){
@@ -57,7 +58,7 @@ export function SettingsScreen({value,onChange,onBack,onRetry,error='',saving=fa
     <View style={styles.options}>{(['Light','Balanced','Full'] as const).map((label,index)=>button(label,()=>onChange({visualQuality:index as 0|1|2}),readOnly,value.visualQuality===index))}</View>
     {readOnly&&<Text accessibilityLiveRegion="polite" style={[...text,styles.detail]}>Saved settings are protected until they can be read.</Text>}
     {!!error&&<View style={styles.notice}><Text accessibilityRole="alert" style={text}>{error}</Text>{button('Retry saving settings',onRetry,saving)}</View>}
-    <View style={styles.options}>{button('Restore defaults',()=>onChange({...DEFAULT_PREFERENCES}),readOnly)}{button('Back',onBack)}</View>
+    <View style={styles.options}>{button('Privacy policy',onPrivacy)}{button('Restore defaults',()=>onChange({...DEFAULT_PREFERENCES}),readOnly)}{button('Back',onBack)}</View>
   </ScrollView></View>;
 }
 const styles=StyleSheet.create({

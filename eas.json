@@ -18,7 +18,8 @@
         "buildConfiguration": "Release"
       },
       "android": {
-        "buildType": "app-bundle"
+        "buildType": "app-bundle",
+        "image": "latest"
       }
     },
     "testflight": {
@@ -28,6 +29,12 @@
   "submit": {
     "testflight": {
       "ios": {}
+    },
+    "play-internal": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "draft"
+      }
     }
   }
 }

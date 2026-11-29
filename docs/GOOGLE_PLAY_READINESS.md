@@ -2,6 +2,12 @@
 
 Reviewed on 2026-11-29 against `phase-02-foundation` at `b151cf385fc7356513bfa4abb71bb2a550ba535d`.
 
+## Preparation completed after the review
+
+The subsequent Android preparation implements the in-app privacy policy and matching publishable HTML, blocks unnecessary overlay/shared-storage permissions, adds SDK-compatible native dark mode, explicitly identifies the Android app as a game, and configures a `play-internal` draft submission profile. TypeScript, Android JavaScript export and disposable Prebuild pass after these changes. Generated permission-removal directives, game category and dark resources were checked. See [Google Play setup](GOOGLE_PLAY_SETUP.md) for the prepared owner steps and current validation limits.
+
+Remaining owner setup: Play Console app record and private Google credentials, plus public hosting of the prepared policy. Expo's account credentials page currently shows no Google service-account key. The app code is prepared for the first signed Android build; final AAB inspection and Android device testing remain outstanding. The original findings below describe the reviewed baseline rather than unimplemented work.
+
 ## Decision
 
 The existing React Native/Expo app is a suitable basis for an Android internal beta. No second port or separate Expo project is needed. Source and local packaging checks found no demonstrated Android runtime blocker, but this is not a production-release sign-off: no signed Android AAB, native Android execution or Google Play acceptance has been verified.
@@ -30,7 +36,7 @@ Henri reported successful iPhone testing of TestFlight 0.1.0 (2) today. This con
 
 The target API setting meets Google's current requirement for new phone apps and updates: Android 16/API 36 or higher. Native page-size support must be checked in the compiled artifact, not inferred solely from the framework version.
 
-## Work to complete
+## Original review findings
 
 1. **Privacy policy and Data safety.** No in-app privacy-policy text or link exists. Google requires an accessible public policy URL in Play Console and policy text or a link inside the app, including apps that do not access personal or sensitive data. Add a Petriverse-specific policy covering local saves/settings/resident names, retention/deletion and any OS-managed backups. The generated Android manifest currently enables `allowBackup`. The app source has no account, advertising, analytics or remote data-service integration; verify the shipped dependencies and actual behavior before completing the Data safety declaration. Do not invent a policy URL or a collection claim.
 2. **Remove unnecessary permissions.** Generated main manifest includes `SYSTEM_ALERT_WINDOW`, `READ_EXTERNAL_STORAGE` and `WRITE_EXTERNAL_STORAGE`; the storage permissions are limited to API 32. The game does not need overlays or shared storage. Add them to `android.blockedPermissions`, then verify the final merged release manifest. Microphone access is already blocked. These extra declarations are cleanup findings, not a demonstrated Play rejection.

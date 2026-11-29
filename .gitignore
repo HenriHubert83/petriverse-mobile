@@ -11,3 +11,7 @@ ios/
 *.p8
 *.p12
 *.mobileprovision
+*.keystore
+credentials.json
+google-service-account*.json
+private-credentials/

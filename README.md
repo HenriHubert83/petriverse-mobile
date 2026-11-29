@@ -18,7 +18,7 @@ The game is linked to the verified [Petriverse Expo project](https://expo.dev/ac
 
 ## Android and Google Play
 
-The existing Expo project can also build and submit Android releases. The [Google Play readiness review](docs/GOOGLE_PLAY_READINESS.md) records successful Android JavaScript export and native project generation, small privacy/permission/configuration preparation items, and the remaining signed-build and Android-device checks. No Android release has been built or submitted yet.
+The existing Expo project can also build and submit Android releases. Android privacy, permission, native dark-mode and game-category preparation is implemented, with an internal-test draft submission profile. TypeScript, Android JavaScript export and native project generation pass. Follow the [Google Play setup guide](docs/GOOGLE_PLAY_SETUP.md) for the remaining account credentials and policy hosting steps, and the [readiness review](docs/GOOGLE_PLAY_READINESS.md) for validation limits. No Android release has been built or submitted yet.
 
 ## Development
 See [encounter engine](docs/ENCOUNTER_ENGINE.md), [technical audit](docs/TECHNICAL_AUDIT.md), [feature parity](docs/FEATURE_PARITY.md), [roadmap](docs/MOBILE_ROADMAP.md), and [development log](DEVLOG.md). GitHub is the source of truth. See [Replit run instructions](replit.md) for the Expo Go tunnel workflow and setup verification. Dependency versions have passed the installed SDK compatibility check; `package-lock.json` records the resolved versions.
