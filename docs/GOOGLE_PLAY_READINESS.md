@@ -6,7 +6,7 @@ Reviewed on 2026-11-29 against `phase-02-foundation` at `b151cf385fc7356513bfa4a
 
 The subsequent Android preparation implements the in-app privacy policy and matching publishable HTML, blocks unnecessary overlay/shared-storage permissions, adds SDK-compatible native dark mode, explicitly identifies the Android app as a game, and configures a `play-internal` draft submission profile. TypeScript, Android JavaScript export and disposable Prebuild pass after these changes. Generated permission-removal directives, game category and dark resources were checked. See [Google Play setup](GOOGLE_PLAY_SETUP.md) for the prepared owner steps and current validation limits.
 
-Remaining owner setup: Play Console app record and private Google credentials, plus public hosting of the prepared policy. Expo's account credentials page currently shows no Google service-account key. The app code is prepared for the first signed Android build; final AAB inspection and Android device testing remain outstanding. The original findings below describe the reviewed baseline rather than unimplemented work.
+Henri has created the Play Console app record and selected manual `.aab` upload, so a Google service-account key is not needed. Public policy hosting remains outstanding. The first cloud build reached native compilation but its Gradle daemon stopped unexpectedly; Android production build concurrency has been reduced for a retry. Final AAB inspection and Android device testing remain outstanding. The original findings below describe the reviewed baseline rather than unimplemented work.
 
 ## Decision
 
