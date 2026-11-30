@@ -51,7 +51,7 @@ test('Android build diagnostics require both Android and an explicit diagnostic 
       {EAS_BUILD_PLATFORM:'android',PETRIVERSE_BUILD_DIAGNOSTICS:'0'},
       {EAS_BUILD_PLATFORM:'android'},
     ]) {
-      const result=spawnSync(process.execPath,[script,'start'],{env:environment,encoding:'utf8'});
+      const result=spawnSync(process.execPath,[script,'start'],{env:{...environment,NODE_ENV:'test'},encoding:'utf8'});
       assert.equal(result.status,0);
       assert.equal(result.stdout,'');
       assert.equal(existsSync(join(directory,'build-diagnostics')),false);
