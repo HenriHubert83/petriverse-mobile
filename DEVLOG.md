@@ -297,3 +297,8 @@
 - Henri accepted the camera resetting to Fit when returning from another screen. No camera change is included. The Regent practice food supply remains limited; a proposed 60-second timer is awaiting a decision.
 - Validation: all 340 automated tests passed, including seven new recovery/queue regressions; TypeScript and whitespace checks passed. The preference persistence test preserves a saved Full choice despite the new Light default. Native performance has not been measured in this pass.
 - No dependency upgrade, cloud build, TestFlight submission, Android release or merge to main is included.
+
+## 2026-12-06 | Shorten Regent practice to one minute
+
+- Henri approved reducing The Regent breaks experiment timer from 120 to 60 seconds. The limited food supply and boss mechanics remain unchanged.
+- The updated timer applies when starting or retrying the experiment. No cloud build or store submission is included.

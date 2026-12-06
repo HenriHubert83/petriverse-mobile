@@ -83,7 +83,7 @@ export class ProducerLab {
     this.feedback='Escort the pearl brood along the arc.';
   }
   private setupBoss():void {
-    this.remaining=120;this.bossRef=new JourneyBoss(++this.run.nextEnemyId,this.run.board,1);this.bossRef.health=BOSS_HEALTH;
+    this.remaining=60;this.bossRef=new JourneyBoss(++this.run.nextEnemyId,this.run.board,1);this.bossRef.health=BOSS_HEALTH;
     this.run.enemies.push(this.bossRef);this.run.harvest.ecology.spawnGates(this.run);this.run.harvest.nourishment=3;
     for(let i=0;i<3;i++)this.addOrganism('food',add(this.run.board.center,{x:-120+i*110,y:215}));
     this.feedback='Break both shield wardens, then loop the open Regent. A hit costs 3 food charge.';
