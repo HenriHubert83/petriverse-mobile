@@ -11,7 +11,7 @@ class Storage implements KeyValueStorage {
 }
 const envelope=(data:unknown)=>JSON.stringify({format:'petriverse-local-save',version:1,data});
 
-test('preferences preserve original defaults and migrate partial legacy preferences',()=>{
+test('preferences use mobile defaults and migrate partial legacy preferences',()=>{
   assert.deepEqual(parsePreferences({}),DEFAULT_PREFERENCES);
   const migrated=parsePreferences({version:0,musicVolume:.3,highContrast:true});
   assert.equal(migrated.version,1);assert.equal(migrated.musicVolume,.3);assert.equal(migrated.highContrast,true);assert.equal(migrated.subtitles,true);
@@ -21,7 +21,7 @@ test('preferences preserve original defaults and migrate partial legacy preferen
 test('settings changes take effect immediately and persist in update order',async()=>{
   const storage=new Storage(),controller=new PreferencesController(storage);await controller.load();
   assert.equal(controller.loaded,true);assert.equal(controller.writable,true);
-  const first=controller.update({musicVolume:.2}),second=controller.update({reducedMotion:true});
+  const first=controller.update({musicVolume:.2,visualQuality:2}),second=controller.update({reducedMotion:true});
   assert.equal(controller.value.musicVolume,.2);assert.equal(controller.value.reducedMotion,true);assert.equal(controller.saving,true);
   await Promise.all([first,second]);assert.equal(controller.saving,false);assert.equal(controller.error,'');
   const restored=new PreferencesController(storage);await restored.load();assert.deepEqual(restored.value,controller.value);

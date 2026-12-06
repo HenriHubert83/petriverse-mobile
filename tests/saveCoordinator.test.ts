@@ -26,14 +26,15 @@ class Repository<T>{
 }
 function fixture(saved?:Session,observe?:(p:Profile,s:Session)=>Profile){
   const journey=new Repository(saved),profile=new Repository<Profile>({best:10,seen:[]});let next=100;
+  const createdProfiles:Profile[]=[];
   const coordinator=new SaveCoordinator<Session,Session,Profile>({journey,profile,
-    createSession:():Session=>({id:next++,score:0,state:'brief',selected:false,finished:false}),
+    createSession:(p):Session=>{createdProfiles.push(copy(p));return {id:next++,score:0,state:'brief',selected:false,finished:false};},
     capture:(value:Session)=>copy(value),restore:(value:Session)=>copy(value),
     createProfile:():Profile=>({best:0,seen:[]}),
     observeProfile:observe??((p:Profile,s:Session):Profile=>({best:Math.max(p.best,s.score),seen:[...new Set([...p.seen,s.id])]})),
     finished:(s:Session)=>s.finished,pause:(s:Session)=>{s.selected=false;if(s.state==='active')s.state='paused';},
   });
-  return {coordinator,journey,profile};
+  return {coordinator,journey,profile,createdProfiles};
 }
 
 test('startup waits for saved data and duplicate effects do not load or create twice',async()=>{
@@ -101,13 +102,15 @@ test('an unreadable profile is preserved while journey saves continue, and recov
   assert.equal(profile.writes.length,1);assert.equal(profile.stored!.best,900);assert.equal(coordinator.profileError,'');
 });
 
-test('retrying a failed profile save retains records accumulated before replacing the journey',async()=>{
+test('a failed profile save blocks replacement until the departing journey records are durable',async()=>{
   const {coordinator,profile}=fixture(oldSession());await coordinator.load();profile.fail=true;
   coordinator.session!.score=500;await coordinator.save();
-  assert.deepEqual(coordinator.profile.seen,[9]);assert.equal(profile.stored!.best,10);
-  await coordinator.startNew(true);assert.deepEqual(coordinator.profile.seen,[9,100]);
+  assert.deepEqual(coordinator.profile.seen,[9]);assert.equal(profile.stored!.best,20);
+  assert.equal(await coordinator.startNew(true),false);assert.equal(coordinator.session!.id,9);
+  assert.deepEqual(coordinator.profile.seen,[9]);assert.match(coordinator.error,/previous journey is still available/);
   profile.fail=false;const previousLoads=profile.loads;await coordinator.retryProfile();
-  assert.equal(profile.loads,previousLoads);assert.equal(profile.stored!.best,500);assert.deepEqual(profile.stored!.seen,[9,100]);
+  assert.equal(profile.loads,previousLoads);assert.equal(profile.stored!.best,500);assert.deepEqual(profile.stored!.seen,[9]);
+  assert.equal(await coordinator.startNew(true),true);assert.deepEqual(profile.stored!.seen,[9,100]);
 });
 
 test('interruptions and returning to title cancel unfinished gestures and save paused state',async()=>{
@@ -174,4 +177,47 @@ test('an unreadable profile is read-only for resident edits and cinema acknowled
   assert.equal(coordinator.canEditProfile,false);
   assert.equal(await coordinator.updateProfile(p=>{called=true;return {...p,best:900};}),false);
   assert.equal(called,false);assert.equal(profile.writes.length,0);
+});
+
+test('replacement reconciles the latest profile after queued edits and before creating the next session',async()=>{
+  const {coordinator,journey,profile,createdProfiles}=fixture(oldSession());await coordinator.load();
+  const started=deferred(),hold=deferred();
+  profile.beforeWrite=async p=>{if(p.best===100){started.resolve();await hold.promise;}};
+  const older=coordinator.updateProfile(p=>({...p,best:100,seen:[...p.seen,55]}));await started.promise;
+  const latest=coordinator.updateProfile(p=>({...p,best:900,seen:[...p.seen,77]}));
+  coordinator.session!.score=500;
+  const replacing=coordinator.startNew(true);
+  assert.equal(journey.writes.length,0);
+  hold.resolve();assert.equal(await older,true);assert.equal(await latest,true);assert.equal(await replacing,true);
+  assert.equal(profile.stored!.best,900);assert.deepEqual(profile.stored!.seen,[9,55,77,100]);
+  assert.deepEqual(createdProfiles,[{best:900,seen:[9,55,77]}]);
+});
+
+test('retry loading an uncertain journey commit retains failed profile edits for reconciliation',async()=>{
+  const {coordinator,journey,profile}=fixture(oldSession());await coordinator.load();
+  profile.fail=true;
+  assert.equal(await coordinator.updateProfile(p=>({...p,best:900,seen:[...p.seen,55]})),false);
+  const error=new Error('Readback unavailable');error.name='SaveCommitUncertainError';
+  journey.beforeWrite=async()=>{throw error;};assert.equal(await coordinator.save(),false);
+  assert.equal(coordinator.canRetryLoad,true);
+  journey.beforeWrite=undefined;profile.fail=false;const loads=profile.loads;
+  await coordinator.retryLoad();
+  assert.equal(profile.loads,loads);assert.equal(coordinator.profile.best,900);
+  assert.deepEqual(profile.stored!.seen,[9,55]);assert.equal(profile.stored!.best,900);
+});
+
+test('an older successful profile write cannot hide a newer failed edit before replacement',async()=>{
+  const {coordinator,journey,profile,createdProfiles}=fixture(oldSession(),p=>p);await coordinator.load();
+  const started=deferred(),hold=deferred();let failLatest=true;
+  profile.beforeWrite=async p=>{
+    if(p.best===100){started.resolve();await hold.promise;}
+    if(p.best===900&&failLatest)throw new Error('Latest edit was not saved');
+  };
+  const older=coordinator.updateProfile(p=>({...p,best:100}));await started.promise;
+  const latest=coordinator.updateProfile(p=>({...p,best:900}));hold.resolve();
+  assert.equal(await older,true);assert.equal(await latest,false);assert.equal(profile.stored!.best,100);
+  assert.equal(await coordinator.startNew(true),false);
+  assert.equal(journey.writes.length,0);assert.equal(createdProfiles.length,0);
+  failLatest=false;assert.equal(await coordinator.startNew(true),true);
+  assert.equal(profile.stored!.best,900);assert.equal(createdProfiles[0].best,900);
 });

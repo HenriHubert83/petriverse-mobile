@@ -20,6 +20,7 @@ export class SaveCoordinator<Session,Snapshot,Profile>{
   notice='';error='';profileError='';savedAt:number|undefined;
   private loadStatus:SaveLoadResult<Snapshot>['status']='empty';
   private profileWritable=false;
+  private profileDirty=false;
   private loading:Promise<void>|undefined;
   private queue:Promise<unknown>=Promise.resolve();
   private pending=0;
@@ -55,7 +56,10 @@ export class SaveCoordinator<Session,Snapshot,Profile>{
     const safeLoad=async<T>(repo:Repository<T>):Promise<SaveLoadResult<T>>=>{
       try{return await repo.load();}catch{return {status:'error',message:'Local saves could not be accessed. Please try again.'};}
     };
-    const [journey,profile]=await Promise.all([safeLoad(this.options.journey),safeLoad(this.options.profile)]);
+    // Retrying an uncertain journey commit must not reload an older profile
+    // over edits or discoveries already retained in this coordinator's memory.
+    const [journey,profile]=await Promise.all([safeLoad(this.options.journey),
+      this.profileWritable?Promise.resolve(undefined):safeLoad(this.options.profile)]);
     this.loadStatus=journey.status;
     if(journey.status==='ready'||journey.status==='recovered'){
       try{
@@ -69,14 +73,20 @@ export class SaveCoordinator<Session,Snapshot,Profile>{
         this.error=this.loadStatus==='unsupported'?'This journey needs a newer version of Petriverse. Your save has been kept unchanged.':'Your journey could not be restored. Its saved data has been kept unchanged.';
       }
     }else if('message' in journey)this.error=journey.message;
-    this.applyProfileLoad(profile);
+    if(profile)this.applyProfileLoad(profile);
+    if(this.session&&this.profileWritable){
+      const session=this.session;
+      await this.enqueue(async()=>{
+        if(this.attached)await this.reconcileProfile(session);
+      });
+    }
   }
   private applyProfileLoad(result:SaveLoadResult<Profile>):void{
     if(result.status==='ready'||result.status==='recovered'){
-      this.profile=result.value;this.profileWritable=true;
+      this.profile=result.value;this.profileWritable=true;this.profileDirty=false;
       this.profileError=result.status==='recovered'?'Recovered your previous profile from backup. A little recent progress may be missing.':'';
     }else if(result.status==='empty'){
-      this.profile=this.options.createProfile();this.profileWritable=true;this.profileError='';
+      this.profile=this.options.createProfile();this.profileWritable=true;this.profileDirty=false;this.profileError='';
     }else{
       this.profileWritable=false;
       this.profileError=result.status==='unsupported'?'Your profile needs a newer version of Petriverse. It has been kept unchanged.':'Your profile could not be loaded. Journey progress can still be saved. Retry profile loading when ready.';
@@ -98,7 +108,7 @@ export class SaveCoordinator<Session,Snapshot,Profile>{
         catch{this.profileWritable=false;this.profileError='Your profile could not be loaded. Journey saves are still available.';}
       }
       if(this.profileWritable){
-        if(this.session)this.profile=this.options.observeProfile(this.profile,this.session);
+        if(this.session)this.observeProfile(this.session);
         await this.saveProfile(this.profile);
       }
     }catch{this.profileError='Your profile could not be updated. Your journey is still available.';}
@@ -116,7 +126,7 @@ export class SaveCoordinator<Session,Snapshot,Profile>{
     let next:Profile;
     try{next=update(this.profile);}
     catch{this.profileError='Your pond could not be updated. Please try again.';this.notify();return Promise.resolve(false);}
-    this.profile=next;this.notify();
+    this.profileDirty=this.profileDirty||next!==this.profile;this.profile=next;this.notify();
     return this.enqueue(async()=>{
       if(!this.attached||!this.profileWritable)return false;
       return this.saveProfile(next);
@@ -125,17 +135,25 @@ export class SaveCoordinator<Session,Snapshot,Profile>{
   async startNew(confirmed=false):Promise<boolean>{
     if(!this.canStart||(this.needsConfirmation&&!confirmed))return false;
     this.busy=true;this.error='';this.notify();
-    let candidate:Session,snapshot:Snapshot;
-    try{candidate=this.options.createSession(this.profile);snapshot=this.options.capture(candidate);}
-    catch{this.busy=false;this.error='A new journey could not be prepared. Your existing journey is unchanged.';this.notify();return false;}
     return this.enqueue(async()=>{
       try{
         if(!this.attached||['error','unsupported'].includes(this.loadStatus))return false;
+        // The departing journey may be the only durable copy of discoveries or
+        // completion rewards after an interrupted profile write. Preserve those
+        // records before replacing it, behind all earlier queued profile edits.
+        if(this.session&&(!this.profileWritable||!await this.reconcileProfile(this.session))){
+          this.error='Your previous journey is still available. Retry saving your profile before starting a new journey.';
+          return false;
+        }
+        if(!this.attached)return false;
+        let candidate:Session,snapshot:Snapshot;
+        try{candidate=this.options.createSession(this.profile);snapshot=this.options.capture(candidate);}
+        catch{this.error='A new journey could not be prepared. Your existing journey is unchanged.';return false;}
         await (this.options.journey.replace?.(snapshot)??this.options.journey.save(snapshot));
         // Publish the new session only after the journey write succeeds.
         this.session=candidate;this.screen='game';this.loadStatus='ready';this.savedAt=Date.now();this.notice='';
         if(this.profileWritable&&this.attached){
-          try{this.profile=this.options.observeProfile(this.profile,candidate);await this.saveProfile(this.profile);}
+          try{this.observeProfile(candidate);await this.saveProfile(this.profile);}
           catch{this.profileError='Your new journey was saved, but your profile could not be updated. Please try again.';}
         }
         return true;
@@ -153,7 +171,7 @@ export class SaveCoordinator<Session,Snapshot,Profile>{
       snapshot=this.options.capture(session);
     }catch{this.error='Your progress could not be prepared for saving. Please try again.';this.notify();return Promise.resolve(false);}
     if(this.profileWritable){
-      try{profile=this.options.observeProfile(this.profile,session);this.profile=profile;}
+      try{this.observeProfile(session);profile=this.profile;}
       catch{saveProfile=false;profileObservationError='Your profile could not be updated. Journey saving is still available.';this.profileError=profileObservationError;}
     }
     return this.enqueue(async()=>{
@@ -178,8 +196,23 @@ export class SaveCoordinator<Session,Snapshot,Profile>{
     this.loadStatus='error';this.session=undefined;this.screen='menu';
     this.error='Saving could not be confirmed. Retry loading to check your saved journey.';return true;
   }
+  private observeProfile(session:Session):void{
+    const next=this.options.observeProfile(this.profile,session);
+    this.profileDirty=this.profileDirty||next!==this.profile;this.profile=next;
+  }
+  private async reconcileProfile(session:Session):Promise<boolean>{
+    try{
+      this.observeProfile(session);
+      return this.profileDirty?await this.saveProfile(this.profile):true;
+    }catch{this.profileError='Your profile could not be updated. Your journey is still available.';return false;}
+  }
   private async saveProfile(profile:Profile):Promise<boolean>{
-    try{await this.options.profile.save(profile);this.profileError='';return true;}
+    try{
+      await this.options.profile.save(profile);
+      // An older queued write must not mark newer in-memory edits as durable.
+      if(profile===this.profile)this.profileDirty=false;
+      this.profileError='';return true;
+    }
     catch{this.profileError=this.session?'Your journey was saved, but your profile could not be saved. Please try saving again.':'Your pond could not be saved. Keep the app open and try again.';return false;}
   }
   interrupt(session:Session|undefined=this.session):Promise<boolean>{

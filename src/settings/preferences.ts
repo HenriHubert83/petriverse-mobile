@@ -19,7 +19,7 @@ export type PreferencesPatch=Partial<Omit<Preferences,'version'>>;
 export const DEFAULT_PREFERENCES:Readonly<Preferences>=Object.freeze({
   version:1,musicVolume:.65,effectsVolume:.70,muted:false,subtitles:true,
   reducedMotion:false,highContrast:false,largeText:false,assistedClosure:false,
-  deliberateCapture:false,clickMode:false,visualQuality:2,
+  deliberateCapture:false,clickMode:false,visualQuality:0,
 });
 const flags=['muted','subtitles','reducedMotion','highContrast','largeText','assistedClosure','deliberateCapture','clickMode'] as const;
 
