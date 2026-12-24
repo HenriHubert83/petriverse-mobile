@@ -1,0 +1,48 @@
+{
+  "cli": {
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "production": {
+      "distribution": "store",
+      "autoIncrement": true,
+      "ios": {
+        "image": "latest",
+        "simulator": false,
+        "buildConfiguration": "Release"
+      },
+      "android": {
+        "buildType": "app-bundle",
+        "image": "latest",
+        "buildArtifactPaths": [
+          "build-diagnostics/android-memory/samples.jsonl",
+          "build-diagnostics/android-memory/summary.json"
+        ],
+        "env": {
+          "PETRIVERSE_BUILD_DIAGNOSTICS": "1",
+          "GRADLE_OPTS": "-Dorg.gradle.jvmargs=\"-XX:MaxMetaspaceSize=1g -Xmx4g -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8\" -Dorg.gradle.parallel=false -Dorg.gradle.workers.max=2 -Dorg.gradle.daemon=false"
+        }
+      }
+    },
+    "testflight": {
+      "extends": "production"
+    }
+  },
+  "submit": {
+    "testflight": {
+      "ios": {}
+    },
+    "play-internal": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "draft"
+      }
+    }
+  }
+}
