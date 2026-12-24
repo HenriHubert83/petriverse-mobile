@@ -6,12 +6,23 @@ import type {Point} from '../geometry/loopGeometry';
 import type {MissionAppearance} from './missionAppearance';
 import type {TissueUniforms} from './tissueUniforms';
 import {pondPopulation,samplePondDebris,samplePondSpecimen} from './pondLife';
-import {pondSpecimenShader} from './shaders/pondSpecimen';
+import {lightPondSpecimenShader,pondSpecimenShader} from './shaders/pondSpecimen';
+
+function compile(source:string):SkRuntimeEffect|null{
+ try{return Skia.RuntimeEffect.Make(source);}catch{return null;}
+}
+
 // Original ambient specimen atlas, routes, depth and photographic optics. The
 // suspension's five forms use batched native paths instead of Godot MultiMesh;
 // their subpixel refraction/softness remains an approximation on this backend.
 export function PondAmbient({look,clock,motion,quality,fluid,image,fieldEffect,fieldUniforms,fieldChildren,traveller}:{look:MissionAppearance;clock:number;motion:number;quality:0|1|2;fluid:FluidField;image?:SkImage;fieldEffect:SkRuntimeEffect|null;fieldUniforms:TissueUniforms;fieldChildren:React.ReactNode;traveller?:{position:Point;strength:number}}){
- const population=useMemo(()=>pondPopulation(look),[look]),effect=useMemo(()=>{try{return Skia.RuntimeEffect.Make(pondSpecimenShader);}catch{return null;}},[]);
+ const population=useMemo(()=>pondPopulation(look),[look]);
+ const fullEffect=useMemo(()=>compile(pondSpecimenShader),[]);
+ const atlasEffect=useMemo(()=>quality===0?compile(lightPondSpecimenShader):null,[quality]);
+ // A large traveller can fill the water behind the smaller specimens. Keep
+ // refraction for its entire visit and whenever the Light effect is unavailable.
+ const useAtlas=atlasEffect!==null&&!traveller;
+ const effect=useAtlas?atlasEffect:fullEffect;
  const buckets=new Map<string,{path:string;points:Point[];width:number;alpha:number}>();
  for(const d of population.debris.slice(0,[80,160,264][quality])){
   const {at,angle}=samplePondDebris(d,clock,motion,look,fluid),r=Math.hypot(at.x-640,at.y-450);if(r>389)continue;
@@ -30,7 +41,8 @@ export function PondAmbient({look,clock,motion,quality,fluid,image,fieldEffect,f
  if(traveller)visible.unshift({s:{at:traveller.position,extent:360,phase:0,kind:1,opacity:traveller.strength*.56,blur:.012,swim:[1,0,0,.5]},value:{at:motion?traveller.position:{x:640,y:560},angle:Math.PI*.26,depth:.5,extent:360,blur:.012}});
  return <Group>
   {image&&effect&&fieldEffect&&visible.map(({s,value},i)=>{const extent=value.extent,origin=[value.at.x-extent/2,value.at.y-extent/2];return <Group key={i} origin={vec(value.at.x,value.at.y)} transform={[{rotate:value.angle}]}><Rect x={origin[0]} y={origin[1]} width={extent} height={extent}><Shader source={effect} uniforms={{clock,motion,phase:s.phase,kind:s.kind,blur:value.blur,opacity:s.opacity,water_grade:look.waterGrade,water_base:look.waterBase.slice(),light_direction:look.lightDirection,depth:value.depth,frame_origin:[s.kind%2*.5,Math.floor(s.kind/2)*.5],textureSize:[image.width(),image.height()],spriteOrigin:origin,displayExtent:extent,spriteAnchor:[value.at.x,value.at.y],spriteRotation:value.angle}}>
-    <Shader source={fieldEffect} uniforms={fieldUniforms}>{fieldChildren}</Shader><ImageShader image={image} fit="none" tx="clamp" ty="clamp"/>
+    {!useAtlas&&<Shader source={fieldEffect} uniforms={fieldUniforms}>{fieldChildren}</Shader>}
+    <ImageShader image={image} fit="none" tx="clamp" ty="clamp"/>
    </Shader></Rect></Group>;})}
   {[...buckets].map(([key,b])=><Group key={key} opacity={b.alpha}>
    {b.path.length>0&&<Path path={b.path} color="#66858c" style="stroke" strokeWidth={b.width}/>}

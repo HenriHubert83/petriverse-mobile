@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {contains,polygonFor} from '../src/geometry/loopGeometry';
 import {JourneySession} from '../src/campaign/journeySession';
 import {createJourneyProfile,parseJourneyProfile,observeJourney,colonyUnlocked} from '../src/storage/journeyProfile';
 import {UnsupportedSaveVersionError} from '../src/storage/saveRepository';
@@ -7,6 +8,7 @@ import {UnsupportedSaveVersionError} from '../src/storage/saveRepository';
 function complete(session:JourneySession):void{
   const run=session.current;session.begin();run.lesson.stepIndex=4;
   run.harvest.nourishment=run.harvest.spec.food;run.harvest.rescued=20;run.harvest.purified=20;run.harvest.defended=20;
+  if(run.harvest.passage){for(const body of run.enemies)if(body.story==='escort')body.age=20;run.step(0);}
   run.harvest.visited=[0,1,2,3,4,5,6,7];run.harvest.huntersCaptured=20;run.bossDefeated=run.harvest.spec.mode==='boss';
   run.harvest.checkCompletion(run);session.observeCompletion();session.update(1.6);assert.equal(run.state,'complete');
   for(let i=0;i<600&&!session.progressionReady;i++)session.update(1/60);
@@ -66,8 +68,8 @@ test('an ordinary rescued spore retains its unassigned form through profile obse
   const session=new JourneySession(73);complete(session);session.chooseEvolution('continue');session.begin();
   const run=session.current,spore=run.enemies.find(body=>body.kind==='spore');
   assert.ok(spore);assert.equal(spore.form,'');
-  const sector=(run.harvest.rotation+1)%8;
-  const capture=run.capture([8+sector,16+sector,16+(sector+1)%8]);
+  const path=run.board.triangles.find(t=>contains(spore.nucleus,polygonFor(t,run.board.anchors)));
+  assert.ok(path);const capture=run.capture(path);
   assert.equal(capture.valid,true);assert.equal(run.harvest.rescued,1);
   const profile=observeJourney(createJourneyProfile(),session);
   assert.equal(profile.residents.length,1);assert.equal(profile.residents[0].form,'');

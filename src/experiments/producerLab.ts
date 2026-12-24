@@ -6,11 +6,11 @@ import {HarvestOrganism} from '../ecology/harvestOrganism';
 import {EcologyEnemy} from '../ecology/ecologyEnemy';
 import {Drifter,add,sub,scale,unit} from '../ecology/drifter';
 import type {Point} from '../geometry/loopGeometry';
-import {BOSS_HEALTH,BROOD_TOTAL,BROOD_SAFE_NEEDED,ESCORT_SECONDS,CURRENT_GOAL,CURRENT_SECONDS,
-  Escort,BossPhase,arcPoint,currentLayout,currentVelocity,insideDish} from './producerLabRules';
-import type {CurrentChoice} from './producerLabRules';
+import {BOSS_HEALTH,BROOD_TOTAL,BROOD_SAFE_NEEDED,ESCORT_SECONDS,CURRENT_GOAL,CURRENT_SECONDS,WEEKLY_SECONDS,
+  Escort,BossPhase,arcPoint,currentLayout,currentVelocity,insideDish,weeklySeedAt} from './producerLabRules';
+import type {CurrentChoice,CurrentLayout} from './producerLabRules';
 
-export type ExperimentId=1|2|3;
+export type ExperimentId=1|2|3|4;
 export type LabPhase='menu'|'choice'|'brief'|'playing'|'won'|'lost';
 export const EXPERIMENTS:readonly {id:ExperimentId;title:string;detail:string;instructions:readonly string[]}[]=[
   {id:1,title:'Safe passage',detail:'Escort 3 pearl brood along the arc. Need 2 safe, including at least 1 true arrival.',instructions:[
@@ -23,6 +23,9 @@ export const EXPERIMENTS:readonly {id:ExperimentId;title:string;detail:string;in
   {id:3,title:'The Regent breaks',detail:'Break the shields, then hit the open Regent. Its shell breaks after the first hit.',instructions:[
     'Loop both gold shield wardens to open the Regent, then loop the Regent. Each hit costs 3 food charge.',
     'After the first hit its shell breaks, shields move to opposite flanks, and food opens below it.']},
+  {id:4,title:'Weekly clean current',detail:`Gather ${CURRENT_GOAL} food in ${WEEKLY_SECONDS} seconds without poison. New layout every Monday at 00:00 UTC.`,instructions:[
+    `Gather ${CURRENT_GOAL} food in ${WEEKLY_SECONDS} seconds. Keep every purple cyst outside your loops. A single poison hit ends the attempt.`,
+    'Retry to play the same layout. Choose this challenge again from the menu for the current week.']},
 ];
 interface Brood {body:HarvestOrganism;t:number}
 interface Hunter {body:Drifter;position:Point}
@@ -34,37 +37,53 @@ export class ProducerLab {
   run:EncounterSimulation;escort=new Escort();bossPhase=new BossPhase();
   broods:Brood[]=[];hunters:Hunter[]=[];hunterSchedule:HunterArrival[]=[];
   remaining=0;elapsed=0;currentChoice:CurrentChoice|undefined;bossRef:JourneyBoss|undefined;
+  weeklySeed:number|undefined;
+  private refillLayout:CurrentLayout|undefined;
   private bossHitsSeen=0;private seenCapture=0;
-  constructor(readonly seed=12345){this.run=this.createRun(0);}
+  constructor(readonly seed=12345,private readonly now:()=>number=Date.now){this.run=this.createRun(0);}
   get definition(){return EXPERIMENTS.find(entry=>entry.id===this.experiment);}
   get paused():boolean{return this.phase==='playing'&&this.run.state==='paused';}
   private createRun(stage:number):EncounterSimulation {
     const run=new EncounterSimulation({stage,mode:stage===7?'boss':'feed',duration:99999,food:999,target:999,threats:0},
-      {seed:this.seed,maxIntegrity:5,integrity:5,content:false,creatureContentEnabled:false,habitatContentEnabled:false,guidedLesson:false});
+      {seed:this.weeklySeed??this.seed,maxIntegrity:5,integrity:5,content:false,creatureContentEnabled:false,habitatContentEnabled:false,guidedLesson:false});
     run.state='paused';return run;
   }
   showMenu():void {
     this.run.selection.cancel();this.run.nudge.cancel();this.run.state='paused';this.run.enemies=[];
+    this.weeklySeed=undefined;this.refillLayout=undefined;this.currentChoice=undefined;
     this.phase='menu';this.experiment=undefined;this.broods=[];this.hunters=[];this.bossRef=undefined;this.feedback='Pick an experiment.';
   }
   selectExperiment(id:ExperimentId):void {
+    this.prepare(id);
+  }
+  private prepare(id:ExperimentId,week?:number):void {
+    this.weeklySeed=id===4?week??weeklySeedAt(this.now()):undefined;this.refillLayout=undefined;
     this.run.selection.cancel();this.run.nudge.cancel();this.experiment=id;this.escort=new Escort();this.bossPhase=new BossPhase();
     this.broods=[];this.hunters=[];this.hunterSchedule=[];this.bossHitsSeen=0;this.seenCapture=0;this.elapsed=0;this.currentChoice=undefined;this.bossRef=undefined;
     this.run=this.createRun(id===3?7:0);
     if(id===1)this.setupEscort();
     else if(id===2){this.phase='choice';this.feedback='Same seeded dish. Choose a current using the forecast.';return;}
+    else if(this.weeklySeed!==undefined)this.setupCurrent(this.weeklySeed%2===0?'channel':'shelter');
     else this.setupBoss();
     this.phase='brief';
   }
-  retry():void{if(this.experiment)this.selectExperiment(this.experiment);}
+  // Keep the original seed on retry, even if Monday begins during the attempt.
+  retry():void{if(this.experiment)this.prepare(this.experiment,this.weeklySeed);}
   pause():void{if(this.phase==='playing')this.run.togglePause();}
   interrupt():void{this.run.selection.cancel();this.run.nudge.cancel();if(this.phase==='playing'&&this.run.state==='active')this.run.togglePause();}
   chooseCurrent(choice:CurrentChoice):boolean {
     if(this.phase!=='choice'||this.experiment!==2)return false;
-    this.currentChoice=choice;const layout=currentLayout(choice,this.run.board.center);
+    this.setupCurrent(choice);this.phase='brief';return true;
+  }
+  private setupCurrent(choice:CurrentChoice):void {
+    this.currentChoice=choice;
+    // The upstream lab varies the opening positions each week, then replenishes
+    // from the regular current sites. Generate both once, outside the tick.
+    this.refillLayout=currentLayout(choice,this.run.board.center);
+    const layout=this.weeklySeed===undefined?this.refillLayout:currentLayout(choice,this.run.board.center,this.weeklySeed);
     for(const p of layout.food)this.addOrganism('food',p);for(const p of layout.cysts)this.addOrganism('cyst',p);
-    this.remaining=CURRENT_SECONDS;this.phase='brief';this.feedback=choice==='channel'?
-      'Fast channel: rich moving lane, poison beside it.':'Sheltered eddy: small safe pockets, gentle current.';return true;
+    this.remaining=this.experiment===4?WEEKLY_SECONDS:CURRENT_SECONDS;
+    this.feedback=choice==='channel'?'Fast channel. Food moves right above a row of cysts.':'Sheltered eddies. Food circles in three small pockets.';
   }
   begin():boolean {
     if(!['brief','choice'].includes(this.phase)||!this.experiment)return false;
@@ -93,13 +112,15 @@ export class ProducerLab {
     if(this.phase!=='playing')return;
     this.processCaptures();this.checkEnd();
   }
-  update(delta:number):void {
-    if(!Number.isFinite(delta)||delta<0)throw new RangeError('Invalid lab delta');
+  // Deliberate capture can slow the water while the weekly timer continues.
+  update(delta:number,clockDelta=delta):void {
+    if(!Number.isFinite(delta)||delta<0||!Number.isFinite(clockDelta)||clockDelta<0)throw new RangeError('Invalid lab delta');
     this.run.step(delta);this.observe();
     if(this.phase!=='playing'||this.run.state!=='active')return;
-    this.elapsed+=delta;this.remaining=Math.max(0,this.remaining-delta);
+    this.elapsed+=clockDelta;this.remaining=Math.max(0,this.remaining-clockDelta);
+    if(this.remaining<1e-9)this.remaining=0; // 2,700 frames at 60 Hz end at 45 s.
     if(this.experiment===1)this.stepEscort(delta);
-    else if(this.experiment===2)this.stepCurrent(delta);
+    else if(this.currentChoice)this.stepCurrent(delta);
     else this.stepBoss();
     this.checkEnd();
   }
@@ -132,7 +153,7 @@ export class ProducerLab {
     this.hunters=this.hunters.filter(hunter=>run.enemies.includes(hunter.body));
   }
   private stepCurrent(delta:number):void {
-    if(!this.currentChoice)return;const run=this.run,layout=currentLayout(this.currentChoice,run.board.center);
+    if(!this.currentChoice||!this.refillLayout)return;const run=this.run,layout=this.refillLayout;
     for(const body of run.enemies){
       if(!(body instanceof HarvestOrganism)||!['food','cyst'].includes(body.kind))continue;
       body.age=Math.min(body.age,20);const v=currentVelocity(this.currentChoice,body.nucleus,run.board.center,this.elapsed);
@@ -165,8 +186,10 @@ export class ProducerLab {
         this.broods=this.broods.filter(body=>body!==brood);this.escort.recordRescued();
         this.feedback=`Brood rescued inside your loop: safe, but a win still needs 1 true arrival (${this.escort.arrived} arrived).`;
       }
-    }else if(this.experiment===2){
-      if((run.lastCapture?.food??0)>0)this.feedback=`Food gathered ${run.harvest.nourishment} / ${CURRENT_GOAL}. Cysts in a loop poison Mother.`;
+    }else if(this.currentChoice){
+      if((run.lastCapture?.food??0)>0)this.feedback=this.experiment===4?
+        `Clean catch. ${Math.max(0,CURRENT_GOAL-run.harvest.nourishment)} food left.`:
+        `Food gathered ${run.harvest.nourishment} / ${CURRENT_GOAL}. Cysts in a loop poison Mother.`;
     }else if(run.harvest.bossHits>this.bossHitsSeen){
       this.bossHitsSeen=run.harvest.bossHits;const defeated=this.bossPhase.applyHit();
       if(this.bossPhase.breakCount===1&&this.bossHitsSeen===1){
@@ -176,11 +199,16 @@ export class ProducerLab {
     }
   }
   private checkEnd():void {
+    // A poisoned final meal is a loss even if it also reaches the food goal.
+    if(this.experiment===4&&this.run.harvest.poisonTaken>0){this.finish(false,'A cyst poisoned the meal. Retry this week’s current.');return;}
     if(this.run.integrity<=0){this.finish(false,'Mother died.');return;}
     if(this.experiment===1){
       if(this.escort.isWon()){this.finish(true,`Safe passage complete: ${this.escort.arrived} arrived, ${this.escort.rescued} loop-rescued.`);return;}
       if(this.escort.isDoomed()){this.finish(false,`Too many brood lost to reach ${BROOD_SAFE_NEEDED} safe with a true arrival.`);return;}
-    }else if(this.experiment===2&&this.run.harvest.nourishment>=CURRENT_GOAL){this.finish(true,`Current mastered: gathered ${this.run.harvest.nourishment} food.`);return;}
+    }else if(this.currentChoice&&this.run.harvest.nourishment>=CURRENT_GOAL){
+      this.finish(true,this.experiment===4?`Weekly current complete. ${this.run.harvest.nourishment} food gathered without poison.`:
+        `Current mastered: gathered ${this.run.harvest.nourishment} food.`);return;
+    }
     else if(this.experiment===3&&(this.bossPhase.defeated()||this.run.bossDefeated)){this.finish(true,'The Regent is defeated.');return;}
     if(this.remaining<=0)this.finish(false,'Time ran out.');
   }

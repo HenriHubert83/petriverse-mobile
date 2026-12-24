@@ -14,9 +14,11 @@ float2 transported_water(float2 at) {
   float2 pixel=grid*27.0+float2(0.5);
   return (float2(fluidMap.eval(pixel).rg)-float2(0.5))*192.0;
 }
-float2 water_displacement(float2 at) {
+float2 local_displacement(float2 at,float detail) {
   float2 offset=float2(0.0);
-  for(int i=0;i<4;i++) {
+  // Light already sees these same sources in the advected fluid map.
+  // Keep the touch wake on every preset, and fall back when float maps fail.
+  if(detail>0.5 || fluid_enabled<0.5) for(int i=0;i<4;i++) {
     float2 delta=at-currents[i].xy;
     float distance=length(delta);
     float2 radial=delta/max(distance,1.0);
@@ -32,6 +34,6 @@ float2 water_displacement(float2 at) {
       offset+=(delta/max(length(delta),4.0)*7.0+segment/max(length(segment),1.0)*2.0)*envelope;
     }
   }
-  return offset*min(1.0,28.0/max(length(offset),0.001))+transported_water(at);
+  return offset*min(1.0,28.0/max(length(offset),0.001));
 }
 `;

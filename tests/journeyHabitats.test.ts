@@ -15,6 +15,7 @@ const json=<T>(value:T):T=>JSON.parse(JSON.stringify(value));
 function finish(session:JourneySession):void{
   const run=session.current;session.begin();run.lesson.stepIndex=run.stageIndex===0?4:-1;
   run.harvest.nourishment=run.harvest.spec.food;run.harvest.rescued=20;run.harvest.purified=20;run.harvest.defended=20;
+  if(run.harvest.passage){for(const body of run.enemies)if(body.story==='escort')body.age=20;run.step(0);}
   run.harvest.visited=[0,1,2,3,4,5,6,7];run.harvest.huntersCaptured=20;run.bossDefeated=run.harvest.spec.mode==='boss';
   run.harvest.checkCompletion(run);session.observeCompletion();session.update(1.6);assert.equal(run.state,'complete');
   for(let i=0;i<600&&!session.progressionReady;i++)session.update(1/60);
@@ -53,7 +54,7 @@ test('a selected habitat saves before entry without moving organisms, spending f
 test('shelter trims exactly the fifth algae in each bloom, preserves cysts, and applies once across saves',()=>{
   const session=toIndex(5),run=session.current,food=foodCount(session),cysts=cystCount(session);
   session.chooseHabitat('refuge');session.begin();assert.equal(foodCount(session),food-2);assert.equal(cystCount(session),cysts);
-  assert.equal(run.harvest.visitorAt,36);assert.equal(run.habitatHistory['route:5'],'refuge');
+  assert.equal(run.harvest.visitorAt,16);assert.equal(run.habitatHistory['route:5'],'refuge');
   const before=foodCount(session);enterHabitat(run);assert.equal(foodCount(session),before);
   run.harvest.spawnBloom(run,3);assert.equal(foodCount(session),before+4);assert.equal(cystCount(session),cysts+2);
   const restored=JourneySession.restore(json(session.snapshot()));enterHabitat(restored.current);
@@ -74,17 +75,18 @@ test('shelter retains every feeding wave but halves normal hunters and suppresse
   }
 });
 
-test('shelter visitor waits for active simulation, appears at 36 seconds, and survives retry without rerolling',()=>{
+test('shelter visitor waits for active simulation, appears at 16 seconds, and survives retry without rerolling',()=>{
   const session=toIndex(5);session.chooseHabitat('refuge');const chosen=session.snapshot();session.begin();
   const run=session.current;run.togglePause();session.update(40);assert.equal(run.harvest.visitorSpawned,false);assert.equal(run.stageElapsed,0);
-  run.togglePause();run.stageElapsed=run.elapsed=36;stepDiscoveries(run);
+  run.togglePause();run.stageElapsed=run.elapsed=15.99;stepDiscoveries(run);assert.equal(run.harvest.visitorSpawned,false);
+  run.stageElapsed=run.elapsed=16;stepDiscoveries(run);
   assert.ok(run.enemies.some(body=>body.visitor&&body.form==='glass_harp'));
   const restored=JourneySession.restore(json(session.snapshot()),{pauseOnResume:false});
   const recovered=JourneySession.restore(restored.entrySnapshot());assert.equal(recovered.current.habitatChoice,'refuge');
   assert.equal(recovered.current.habitatApplied,false);assert.equal(foodCount(recovered),foodCount(JourneySession.restore(chosen)));
   restored.current.state='loss';assert.ok(restored.retry());assert.equal(restored.current.habitatChoice,'refuge');
   assert.equal(restored.current.habitatConfirmed,true);assert.equal(restored.current.habitatApplied,false);
-  restored.begin();assert.equal(foodCount(restored),8);assert.equal(restored.current.harvest.visitorAt,36);
+  restored.begin();assert.equal(foodCount(restored),8);assert.equal(restored.current.harvest.visitorAt,16);
   assert.equal(restored.current.harvest.visitorSpawned,false);
 });
 
@@ -127,7 +129,7 @@ test('colony unlocks remain tied to completed dishes and advanced traits are not
   }
 });
 
-test('schema 3 rejects inconsistent habitat choices, histories and starting colony identities',()=>{
+test('current schema rejects inconsistent habitat choices, histories and starting colony identities',()=>{
   const session=toIndex(5);session.chooseHabitat('refuge');session.begin();const saved=session.snapshot();assert.equal(saved.version,JOURNEY_SAVE_VERSION);
   for(const change of [
     (value:any)=>{value.colonyId='unknown';},(value:any)=>{value.colonyId='weaver';},

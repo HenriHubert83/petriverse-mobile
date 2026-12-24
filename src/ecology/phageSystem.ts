@@ -14,7 +14,7 @@ export interface PhageContext {
   enemies:Drifter[];nextEnemyId:number;kills:number;
   board:{center:Point;dishRadius:number;anchors:readonly Point[]};
   fluid:{sample(at:Point):Point;sources:WaterSource[]};
-  harvest:{defended:number;ecology:{announce(message:string):void}};
+  harvest:{defended:number;ecology:{announce(message:string):void};spec?:{phageLesson?:boolean;revision?:number}};
   discover(kind:string):void;
 }
 type GroupSnapshot={id:number;nucleus:Point;origin:Point;drift:Point;phase:number;age:number;hostId:number;attachedFrom:Point;nudgeVector:Point;nudgeElapsed:number};
@@ -34,6 +34,9 @@ export class PhageSystem {
       const angle=i*2*Math.PI/16,candidate=add(body.nucleus,{x:Math.cos(angle)*72,y:Math.sin(angle)*72});
       if(distance(candidate,run.board.center)>run.board.dishRadius-40)continue;
       let d=Infinity;for(const cell of run.board.anchors)d=Math.min(d,distance(candidate,cell));
+      if(run.harvest.spec?.phageLesson&&run.harvest.spec.revision===2){
+        for(const other of run.enemies)if(other!==body)d=Math.min(d,distance(candidate,other.nucleus));
+      }
       if(d>clearance){clearance=d;at=candidate;}
     }
     this.add(run,at);

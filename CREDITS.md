@@ -21,3 +21,7 @@ The seeded RNG adapts PCG32 by M.E. O'Neill (Apache-2.0) and Godot RandomPCG ran
 Original material is licensed under CC BY-NC 4.0: https://creativecommons.org/licenses/by-nc/4.0/. See LICENSE for the verbatim original license. Preserve attribution, notice of changes and applicable notices. The original README also credits Godot Engine (MIT). Henri supplied a screenshot of Marco's message inviting him to fork the game and contribute the work back. Retain that correspondence and confirm store distribution scope before release.
 
 No monetization is intended.
+
+## 24 December 2026 adaptation
+
+The revised campaign draws on [Marco van Hylckama Vlieg's Petriverse](https://github.com/TheMarco/petriverse/tree/58df5d30fae35eb40498ea2e022c39447cd98fdb) under CC BY-NC 4.0. Mobile changes adapt the tutorial, currents, safe passage, phages, boss phases, mutation exchange, rescue records and weekly challenge to the TypeScript simulation and landscape controls. The revised Skia field and ambient sprite shaders use the existing credited mobile artwork. No new models or recordings are bundled.

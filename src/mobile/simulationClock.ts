@@ -11,3 +11,24 @@ export class SimulationClock {
     return steps;
   }
 }
+
+// Keep presentation on the original 30 Hz timeline. A late callback consumes
+// one slot and skips missed slots in constant time, without delaying the next
+// deadline or changing the fixed simulation step. Allow 1 µs timestamp rounding.
+export class RenderDeadline {
+  private origin=0;
+  private last=-Infinity;
+  private slot=-1;
+
+  reset():void{this.last=-Infinity;this.slot=-1;}
+
+  due(now:number):boolean{
+    if(!Number.isFinite(now)){this.reset();return false;}
+    if(this.slot<0||now<this.last){this.origin=now;this.slot=-1;}
+    this.last=now;
+    const slot=Math.floor((now-this.origin+.001)*30/1000);
+    if(slot<=this.slot)return false;
+    this.slot=slot;
+    return true;
+  }
+}

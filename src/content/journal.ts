@@ -3,7 +3,7 @@ import {BASE_CREATURES,CREATURE_CATALOGUE} from './creatureCatalogue';
 import type {CreatureDefinition} from './creatureCatalogue';
 import {dishForStage} from '../campaign/journeyPlan';
 
-export type JournalFilter='all'|'discovered'|'undiscovered';
+export type JournalFilter='all'|'discovered'|'undiscovered'|'unwatched';
 export interface JournalEntry {
   id:string;kind:string;known:boolean;name:string;detail:string;rare:boolean;expedition:boolean;
 }
@@ -15,10 +15,11 @@ export function creatureSearchHint(entry:CreatureDefinition):string{
   if(!baseIds.has(entry.id))return `May appear in ${dish}. Watch the new arrivals; its form varies between journeys.`;
   return `Look in ${dish}. The encounter briefing explains what to do when you meet it.`;
 }
-export function journalEntries(discovered:readonly string[],filter:JournalFilter='all',seenSpecies:readonly string[]=[]):JournalEntry[]{
+export function journalEntries(discovered:readonly string[],filter:JournalFilter='all',seenSpecies:readonly string[]=[],watched:readonly string[]=[]):JournalEntry[]{
   const knownIds=new Set([...discovered,...seenSpecies]);
   return CREATURE_CATALOGUE.flatMap(entry=>{
     const known=knownIds.has(entry.id);
+    if(filter==='unwatched'&&(!known||watched.includes(entry.id)))return [];
     if((filter==='discovered'&&!known)||(filter==='undiscovered'&&known))return [];
     return [{id:entry.id,kind:entry.kind,known,name:known?entry.name:'Undiscovered',
       detail:known?entry.detail:creatureSearchHint(entry),rare:entry.rare,expedition:entry.expedition}];

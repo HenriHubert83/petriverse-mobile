@@ -6,14 +6,14 @@ import {FilmPlayback} from '../cinema/filmPlayback';
 import {FilmScene} from '../cinema/FilmScene';
 import {narrationAssets} from '../cinema/narrationAssets';
 export interface DiscoveryCinemaProps {
-  speciesId:string;replaying?:boolean;reducedMotion?:boolean;muted?:boolean;effectsVolume?:number;subtitles?:boolean;paused?:boolean;
+  speciesId:string;replaying?:boolean;reducedMotion?:boolean;muted?:boolean;narrationVolume?:number;subtitles?:boolean;paused?:boolean;
   onDismiss:(speciesId:string,completed:boolean)=>void;
 }
 export function DiscoveryCinema(props:DiscoveryCinemaProps){
   const [replay,setReplay]=useState(0);
   return <CinemaPlayback key={`${props.speciesId}:${replay}`} {...props} onReplay={()=>setReplay(value=>value+1)}/>;
 }
-function CinemaPlayback({speciesId,replaying=false,reducedMotion=false,muted=false,effectsVolume=0.7,subtitles=true,paused=false,onDismiss,onReplay}:DiscoveryCinemaProps&{onReplay:()=>void}){
+function CinemaPlayback({speciesId,replaying=false,reducedMotion=false,muted=false,narrationVolume=0.7,subtitles=true,paused=false,onDismiss,onReplay}:DiscoveryCinemaProps&{onReplay:()=>void}){
   const [playback]=useState(()=>new FilmPlayback(speciesId,reducedMotion)),[,refresh]=useState(0);
   const [userPaused,setUserPaused]=useState(false),[foreground,setForeground]=useState(AppState.currentState==='active');
   const [needsResume,setNeedsResume]=useState(false),[audioUnavailable,setAudioUnavailable]=useState(false);
@@ -49,7 +49,7 @@ function CinemaPlayback({speciesId,replaying=false,reducedMotion=false,muted=fal
     if(status.isLoaded)return;
     const timeout=setTimeout(()=>setAudioUnavailable(true),5000);return()=>clearTimeout(timeout);
   },[status.isLoaded]);
-  useEffect(()=>{player.volume=Math.max(0,Math.min(1,effectsVolume));player.muted=muted;},[effectsVolume,muted,player]);
+  useEffect(()=>{player.volume=Math.max(0,Math.min(1,narrationVolume));player.muted=muted;},[narrationVolume,muted,player]);
   useEffect(()=>{
     playback.hold('background',!foreground);playback.hold('user',userPaused||needsResume);playback.hold('external',paused);
     playback.hold('loading',loading);playback.hold('buffering',status.isBuffering&&!audioUnavailable);
@@ -78,7 +78,7 @@ function CinemaPlayback({speciesId,replaying=false,reducedMotion=false,muted=fal
       <View style={[styles.notes,landscape?styles.sideNotes:styles.bottomNotes]}>
         <Text style={styles.cue}>{playback.stage.cue}</Text>
         <ScrollView style={styles.transcript} contentContainerStyle={styles.transcriptContent}>
-          {(subtitles||audioUnavailable)&&<Text style={styles.narration}>{playback.stage.entry.narration}</Text>}
+          {(subtitles||audioUnavailable)&&<Text style={styles.narration}>{audioUnavailable||userPaused||needsResume?playback.stage.entry.narration:playback.caption}</Text>}
           {audioUnavailable&&<Text style={styles.status}>Narration is unavailable. You can follow the demonstration and transcript.</Text>}
           {loading&&<Text style={styles.status}>Loading narration…</Text>}
           {needsResume&&<Text style={styles.status}>Paused while the app was away. Resume when you are ready.</Text>}

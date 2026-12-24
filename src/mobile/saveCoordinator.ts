@@ -132,7 +132,7 @@ export class SaveCoordinator<Session,Snapshot,Profile>{
       return this.saveProfile(next);
     });
   }
-  async startNew(confirmed=false):Promise<boolean>{
+  async startNew(confirmed=false,create:(profile:Profile)=>Session=this.options.createSession):Promise<boolean>{
     if(!this.canStart||(this.needsConfirmation&&!confirmed))return false;
     this.busy=true;this.error='';this.notify();
     return this.enqueue(async()=>{
@@ -147,7 +147,7 @@ export class SaveCoordinator<Session,Snapshot,Profile>{
         }
         if(!this.attached)return false;
         let candidate:Session,snapshot:Snapshot;
-        try{candidate=this.options.createSession(this.profile);snapshot=this.options.capture(candidate);}
+        try{candidate=create(this.profile);snapshot=this.options.capture(candidate);}
         catch{this.error='A new journey could not be prepared. Your existing journey is unchanged.';return false;}
         await (this.options.journey.replace?.(snapshot)??this.options.journey.save(snapshot));
         // Publish the new session only after the journey write succeeds.

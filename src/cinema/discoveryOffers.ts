@@ -25,7 +25,10 @@ export function markFilmOffered(profile:JourneyProfile,ids:readonly string[]):Jo
   return {...profile,offeredSpecies:[...profile.offeredSpecies,...offered],discovered:[...profile.discovered,...discovered]};
 }
 /** Skipping an introduction also marks it introduced, matching the original cinema. */
-export function markFilmIntroduced(profile:JourneyProfile,id:string):JourneyProfile{
-  if(!creatureFilm(id)||profile.introducedSpecies.includes(id))return profile;
-  return {...profile,introducedSpecies:[...profile.introducedSpecies,id]};
+export function markFilmIntroduced(profile:JourneyProfile,id:string,completed=false):JourneyProfile{
+  if(!creatureFilm(id))return profile;
+  const introduced=profile.introducedSpecies.includes(id),watched=profile.watchedSpecies.includes(id);
+  if(introduced&&(!completed||watched))return profile;
+  return {...profile,introducedSpecies:introduced?profile.introducedSpecies:[...profile.introducedSpecies,id],
+    watchedSpecies:completed&&!watched?[...profile.watchedSpecies,id]:profile.watchedSpecies};
 }

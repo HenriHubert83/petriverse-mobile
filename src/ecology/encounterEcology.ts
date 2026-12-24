@@ -38,7 +38,19 @@ export class EncounterEcology {
   begin(run:EncounterSimulation):void{
     this.nextWave=pacing(run.stageIndex).warning;
     if(run.harvest.spec.mode==='boss')this.spawnGates(run);
-    if(run.harvest.spec.phageLesson){const body=this.add(run,'bacterium',run.harvest.rotation,this.pocket(run,run.harvest.rotation));run.phages.pair(run,body);}
+    if(run.harvest.spec.phageLesson){
+      let area=run.harvest.rotation;
+      if(run.harvest.spec.revision===2){
+        area=(area+1)%8;
+        const snack=run.enemies[0];
+        if(snack instanceof HarvestOrganism&&snack.kind==='food'){
+          snack.origin=snack.nucleus=add(this.pocket(run,area),{x:12,y:0});
+          snack.drift={x:0,y:0};
+        }
+      }
+      const body=this.add(run,'bacterium',area,this.pocket(run,area));
+      run.phages.pair(run,body);
+    }
     if(run.stageIndex===2&&!run.harvest.spec.generated){
       const bud=new JourneyBoss(++run.nextEnemyId,run.board,0);bud.juvenile=true;bud.kind='bell_bud';bud.health=1;
       bud.nucleus=this.pocket(run,(run.harvest.rotation+2)%8);run.enemies.push(bud);run.discover('bell_bud');
@@ -63,7 +75,7 @@ export class EncounterEcology {
       this.pending.push({at:early?at:at+4,kind:'hunter',area:(area+3)%8,...(spec.hunter?{species:spec.hunter}:{})});
       if(pace.extraEvery>0&&this.wave%pace.extraEvery===0&&habitatExtraHunters(run))this.pending.push({at:early?at+6:at+10,kind:'hunter',area:(area+6)%8,species:'drifter'});
     }
-    if(spec.mode==='rescue')this.pending.push({at,kind:'spore',area});
+    if(spec.mode==='rescue'&&!run.harvest.passage)this.pending.push({at,kind:'spore',area});
     this.wave++;this.announce('Life approaches in 8s · watch the marked water');
   }
   arrivalSite(run:EncounterSimulation,event:Pick<ArrivalEvent,'kind'|'area'>){
@@ -81,7 +93,7 @@ export class EncounterEcology {
   }
   spawnEvent(run:EncounterSimulation,event:ArrivalEvent):void{
     if(event.kind==='bloom'){run.harvest.spawnBloom(run,event.area);return;}
-    if(event.kind==='spore'){if(run.enemies.filter(b=>b.kind==='spore').length<3)run.harvest.spawnSpore(run,event.area);return;}
+    if(event.kind==='spore'){if(!run.harvest.passage&&run.enemies.filter(b=>b.kind==='spore').length<3)run.harvest.spawnSpore(run,event.area);return;}
     if(event.kind==='hunter'){
       if(run.enemies.filter(b=>['drifter','shellback','twinspore','divider'].includes(b.kind)).length>=4)return;
       const kind=event.species??(run.stageIndex>=4&&this.wave%2===0?(run.stageIndex<8?'shellback':'twinspore'):'drifter');
@@ -105,15 +117,40 @@ export class EncounterEcology {
     if(this.noticeTime>0)return this.notice;
     const beat=rhythmSample(run);return beat.title+(beat.remaining>0?` · ${Math.ceil(beat.remaining)}s`:'');
   }
+  private clearTriangle(run:EncounterSimulation,aim:Point,occupied:Point[]):Point{
+    let best=Infinity,site=aim;
+    for(const triangle of run.board.triangles){
+      const center=scale(polygonFor(triangle,run.board.anchors).reduce(add),1/3);
+      if(occupied.some(point=>dist(center,point)<81))continue;
+      const d=dist(center,aim);
+      if(d<best){best=d;site=center;}
+    }
+    return site;
+  }
   spawnGates(run:EncounterSimulation,holder:Drifter|undefined=run.boss()):void{
     if(!holder||holder.health<=0||(holder.isBoss()&&(!(holder instanceof JourneyBoss)||holder.variant!==1)))return;
     run.enemies=run.enemies.filter(b=>!holder.gateIds.includes(b.id));
     holder.gateIds=[];holder.shieldRemaining=0;
+    const broken=holder instanceof JourneyBoss&&holder.isBoss()&&holder.roundIndex>0&&run.harvest.spec.revision===2;
+    const occupied=[holder.nucleus];
     for(let i=0;i<2;i++){
       const area=(run.harvest.rotation+(holder instanceof JourneyBoss&&holder.isBoss()?holder.roundIndex*3:0)+i*2)%8;
-      const at=holder.isBoss()?this.pocket(run,area):add(holder.nucleus,{x:i===0?-27:27,y:12});
+      let at=holder.isBoss()?this.pocket(run,area):add(holder.nucleus,{x:i===0?-27:27,y:12});
+      if(broken){
+        at=this.clearTriangle(run,add(holder.nucleus,{x:i===0?-118:118,y:62}),occupied);
+        occupied.push(at);
+      }
       const guard=new EcologyEnemy(++run.nextEnemyId,'warden',at,area);guard.spawning=0;
       run.enemies.push(guard);holder.gateIds.push(guard.id);run.discover('warden');
+    }
+    if(broken&&!run.harvest.fractureSupplied){
+      run.harvest.fractureSupplied=true;
+      const spot=this.clearTriangle(run,add(holder.nucleus,{x:0,y:155}),occupied);
+      for(let i=0;i<3;i++){
+        const angle=i*2*Math.PI/3,at=add(spot,{x:Math.cos(angle)*13,y:Math.sin(angle)*13});
+        run.enemies.push(new HarvestOrganism(++run.nextEnemyId,'food',at,{x:2,y:3},i));
+      }
+      this.announce('Glass fractured · find three food beside the new shields');
     }
   }
   resolveGates(run:EncounterSimulation):void{
@@ -149,7 +186,9 @@ export class EncounterEcology {
       if(holder instanceof JourneyBoss&&['bellwether','bell_bud'].includes(holder.kind)){
         for(const food of run.enemies){
           if(!(food instanceof HarvestOrganism)||!['food','cyst'].includes(food.kind))continue;
-          const toward=sub(holder.nucleus,food.nucleus),d=Math.hypot(toward.x,toward.y);
+          let toward=sub(holder.nucleus,food.nucleus);
+          if(holder.roundIndex>0&&run.harvest.spec.revision===2)toward=add(toward,{x:food.kind==='food'?-79:79,y:0});
+          const d=Math.hypot(toward.x,toward.y);
           if(d>60&&d<250)food.origin=add(food.origin,scale(unit(toward),holder.currentStrength()*3*delta*(1-d/350)));
         }
       }
@@ -181,7 +220,11 @@ export class EncounterEcology {
     for(const body of [...run.enemies]){
       if(!(body instanceof EcologyEnemy)||body.spawning>0)continue;
       if(['grazer','bacterium'].includes(body.kind)){
-        if(body instanceof Bacterium&&body.infectionAge>=3){body.destination={...body.nucleus};continue;}
+        if(body instanceof Bacterium&&(body.infectionAge>=3||
+          (run.harvest.spec.revision===2&&run.harvest.spec.phageLesson&&body.storedFood>0&&body.age<14))){
+          body.destination={...body.nucleus};
+          continue;
+        }
         let food:Drifter|undefined,distance=Infinity;
         for(const candidate of run.enemies){
           if(candidate.kind!=='food'||removed.has(candidate.id))continue;

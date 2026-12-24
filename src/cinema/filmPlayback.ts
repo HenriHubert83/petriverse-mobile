@@ -1,15 +1,37 @@
 import {CreatureFilmStage} from './creatureFilmStage';
 import narrationManifest from './narrationManifest.json';
 export const narrationDurations:Readonly<Record<string,number>>=Object.fromEntries(narrationManifest.files.map(file=>[file.id,file.duration]));
+/** Break the transcript into short phrases, preferring punctuation. Timing is
+ * estimated from word counts because the source has no word timestamps. */
+export function captionPhrases(text:string){
+  const words=text.trim().split(/\s+/).filter(Boolean),phrases:{text:string;start:number}[]=[];
+  for(let first=0;first<words.length;){
+    let end=first;
+    while(end<words.length&&end-first<10){
+      end++;
+      if(/[.!?]$/.test(words[end-1])||(end-first>=5&&/[,;:]$/.test(words[end-1])))break;
+    }
+    phrases.push({text:words.slice(first,end).join(' '),start:first/words.length});first=end;
+  }
+  return phrases;
+}
 /** Fixed-step cinema clock. Pauses never consume elapsed wall-clock time. */
 export class FilmPlayback {
   readonly stage:CreatureFilmStage;readonly finishAt:number;
+  private readonly captions:ReturnType<typeof captionPhrases>;
+  private readonly speakingTime:number;
   private previous:number|undefined;private accumulator=0;private holds=new Set<string>();
   elapsed=0;completed=false;
   constructor(speciesId:string,reducedMotion=false){
     this.stage=new CreatureFilmStage(speciesId,reducedMotion);
     const audioDuration=narrationDurations[speciesId],readingTime=this.stage.entry.narration.split(/\s+/).length/2.6+1.2;
+    this.captions=captionPhrases(this.stage.entry.narration);
+    this.speakingTime=audioDuration||readingTime;
     this.finishAt=Math.max(this.stage.duration,audioDuration?audioDuration+1:readingTime);
+  }
+  get caption():string{
+    for(let i=this.captions.length-1;i>=0;i--)if(this.elapsed>=this.captions[i].start*this.speakingTime)return this.captions[i].text;
+    return '';
   }
   get paused():boolean{return this.holds.size>0;}
   get progress():number{return Math.min(1,this.elapsed/this.finishAt);}

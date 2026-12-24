@@ -2,6 +2,7 @@
 import data from '../../data/board.json';
 import {Point,distanceToSegment,segmentsIntersect} from './loopGeometry';
 export const MOTION_STEP=1/60, MAX_SPEED=12, CELL_SPACING=60;
+const EDGE_PADDING=12;
 type Edge=readonly [number,number];
 type Triangle=readonly [number,number,number];
 type WoundTriangle=readonly [number,number,number,number];
@@ -30,6 +31,8 @@ export class Board {
   readonly neighbors:number[][]=this.anchors.map(()=>[]);
   readonly edges:Edge[]=data.edges.map(e=>[e[0],e[1]]);
   readonly localEdges:Edge[][]=this.anchors.map(()=>[]);
+  private edgeOrigins:Point[]=[];
+  private readonly nearbyEdges=new Map<Edge,Edge[]>();
   readonly triangles:Triangle[]=[];
   readonly localTriangles:WoundTriangle[][]=this.anchors.map(()=>[]);
   constructor(){
@@ -44,6 +47,7 @@ export class Board {
     this.resetMotion();
   }
   resetMotion():void {
+    this.edgeOrigins=[];
     this.anchors=this.restAnchors.map(v=>p(v.x,v.y));this.motionTimes=this.anchors.map(()=>0);
     this.motionHomes=this.anchors.slice();this.velocities=this.anchors.map(()=>p());this.motionAccumulator=0;
   }
@@ -55,7 +59,35 @@ export class Board {
       this.motionAccumulator=Math.max(0,this.motionAccumulator-MOTION_STEP);this.wanderStep(pinned,fluid);
     }
   }
+  // Conservative broad phase for drifting cells. While both endpoints stay
+  // inside their padding, an entire bond stays in its expanded bounding box.
+  // Refresh from the actual anchors, including when a save replaces a layout.
+  private refreshEdges():void{
+    const limit=EDGE_PADDING-MAX_SPEED*MOTION_STEP;
+    if(this.edgeOrigins.length===this.anchors.length&&
+       this.anchors.every((a,i)=>dist2(a,this.edgeOrigins[i])<=limit*limit))return;
+    this.edgeOrigins=this.anchors.map(a=>({...a}));
+    this.nearbyEdges.clear();
+    const boxes=this.edges.map(([i,j])=>{
+      const a=this.anchors[i],b=this.anchors[j];
+      return {
+        low:p(Math.min(a.x,b.x)-EDGE_PADDING,Math.min(a.y,b.y)-EDGE_PADDING),
+        high:p(Math.max(a.x,b.x)+EDGE_PADDING,Math.max(a.y,b.y)+EDGE_PADDING),
+      };
+    });
+    this.edges.forEach((edge,i)=>{
+      const near:Edge[]=[];
+      this.nearbyEdges.set(edge,near);
+      for(let j=0;j<i;j++){
+        const other=this.edges[j];
+        if(shares(edge,other)||apart(boxes[i].low,boxes[i].high,boxes[j].low,boxes[j].high))continue;
+        near.push(other);
+        this.nearbyEdges.get(other)!.push(edge);
+      }
+    });
+  }
   private wanderStep(held:ReadonlySet<number>,fluid?:FlowSampler):void {
+    this.refreshEdges();
     for(let id=0;id<this.anchors.length;id++){
       if(held.has(id))continue;
       this.motionTimes[id]+=MOTION_STEP;
@@ -88,11 +120,18 @@ export class Board {
       const speed=len(desired);if(speed>MAX_SPEED)desired=mul(desired,MAX_SPEED/speed);
       this.velocities[id]=add(this.velocities[id],mul(sub(desired,this.velocities[id]),1-Math.exp(-MOTION_STEP/0.7)));
       const candidate=add(position,mul(this.velocities[id],MOTION_STEP));
-      if(this.canMove(id,candidate))this.anchors[id]=candidate;
+      // An atypically large restored velocity can leave the padded area.
+      // Use the exhaustive check for this and all remaining moves in the step.
+      if(this.edgeOrigins.length&&dist2(candidate,this.edgeOrigins[id])>EDGE_PADDING**2)this.edgeOrigins=[];
+      if(this.testMove(id,candidate,this.edgeOrigins.length>0))this.anchors[id]=candidate;
       else this.velocities[id]=mul(rotate(this.velocities[id],id%2===0?0.08:-0.08),0.92);
     }
   }
   canMove(id:number,candidate:Point):boolean {
+    // Public probes can move any distance, even between simulation steps.
+    return this.testMove(id,candidate,false);
+  }
+  private testMove(id:number,candidate:Point,cached:boolean):boolean {
     if(!Number.isInteger(id)||id<0||id>=this.anchors.length||!Number.isFinite(candidate.x)||!Number.isFinite(candidate.y))return false;
     if(dist2(candidate,this.center)>(this.dishRadius-35)**2)return false;
     for(let other=0;other<this.anchors.length;other++){
@@ -106,7 +145,8 @@ export class Board {
       for(const e of this.localEdges[id]){
         const a=this.anchors[e[0]],b=this.anchors[e[1]];
         if(distanceToSegment(this.center,a,b)<this.motherRadius+18)return false;
-        for(const f of this.edges){
+        const candidates=cached?this.nearbyEdges.get(e)!:this.edges;
+        for(const f of candidates){
           if(shares(e,f))continue;const c=this.anchors[f[0]],d=this.anchors[f[1]];
           if(!apart(a,b,c,d)&&segmentsIntersect(a,b,c,d))return false;
         }

@@ -24,7 +24,10 @@ export class HabitatEvents {
   step(run:EncounterSimulation,delta:number):void{
     const event=this.sample(run);if(!event)return;
     const {age,kind}=event;
-    if(!this.warned){this.warned=true;run.harvest.ecology.announce(event.title+' · arrives in 8s');}
+    if(!this.warned){
+      this.warned=true;
+      if(age<0)run.harvest.ecology.announce(event.title+' · arrives in '+Math.ceil(-age)+'s');
+    }
     if(age<0)return;
     if(!this.born){
       this.born=true;

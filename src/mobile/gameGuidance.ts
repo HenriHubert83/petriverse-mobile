@@ -1,9 +1,9 @@
 // Presentation ports of journey_guidance.gd, capture_feedback.gd and mother_alert.gd.
 // Touch wording replaces desktop keys. These selectors never change simulation.
-import type {EncounterSimulation} from '../engine/encounterSimulation';
+import type {EncounterSimulation,SelectionPreview} from '../engine/encounterSimulation';
 import type {HarvestOutcome,HarvestResult} from '../campaign/journeyHarvest';
 import type {Point} from '../geometry/loopGeometry';
-import {contains,polygonFor} from '../geometry/loopGeometry';
+import {contains} from '../geometry/loopGeometry';
 import {penalty} from '../geometry/loopStrain';
 import {recovery} from '../evolution/captureRules';
 import {mutationDefinition} from '../evolution/mutations';
@@ -49,9 +49,15 @@ export function motherAlert(run:EncounterSimulation):{strength:number;direction:
   }
   return result;
 }
-export function previewWarning(run:EncounterSimulation):string{
-  if(!run.selection.canClose())return '';
-  const polygon=polygonFor(run.selection.path,run.board.anchors);
+function wouldStopCrossing(run:EncounterSimulation,view:SelectionPreview):boolean{
+  const passage=run.harvest.passage;
+  return !!passage&&passage.arrived===0&&(view.outcome.escortRescued??0)>0&&
+    !run.enemies.some(b=>passage.ids.includes(b.id)&&!view.targets.includes(b.id));
+}
+export function previewWarning(run:EncounterSimulation,view=run.selectionPreview()):string{
+  if(!view)return '';
+  if(wouldStopCrossing(run,view))return 'Leave one young pearl to swim to shore.';
+  const {polygon}=view;
   for(const body of run.enemies){
     const nuclei=body.nuclei();if(nuclei.length!==2)continue;
     const inside=nuclei.filter(p=>contains(p,polygon)).length;
@@ -65,7 +71,7 @@ function protectionInstruction(boss:JourneyBoss):string{
   if(boss.variant===0)return `It is inhaling. Wait ${Math.ceil(boss.secondsUntilOpen())}s for its gold center to open, then release a clean loop.`;
   return 'Capture both linked shields together, or the second within 18 seconds. Removing the last shield creates the opening.';
 }
-export function nextAction(run:EncounterSimulation,clickMode=false):GuidanceMessage{
+export function nextAction(run:EncounterSimulation,clickMode=false,view=run.selectionPreview()):GuidanceMessage{
   const finish=clickMode?'Tap Capture':'Release',finishLower=clickMode?'tap Capture':'release';
   if(run.selection.motherBlocked())return message('Keep the mother outside the loop','Loops cannot surround her or cross her body. Backtrack to reshape it, or cancel for free.');
   if(run.nudge.targetId>=0){
@@ -82,26 +88,30 @@ export function nextAction(run:EncounterSimulation,clickMode=false):GuidanceMess
     if(!run.selection.rejectionReason.startsWith('This cell is busy'))return message('Connection blocked',run.selection.rejectionReason);
   }
   if(run.lessonActive()&&!run.selection.closed){
-    const lesson=run.lesson.instruction(run);
-    return message(lesson.title,clickMode?lesson.detail.replace('Drag through','Tap through').replace('Drag 1','Tap 1').replace('then release.','then tap Capture.'):lesson.detail);
+    const lesson=run.lesson.instruction(run,clickMode);
+    return message(lesson.title,lesson.detail);
   }
   const harvest=run.harvest,spec=harvest.spec,bossBody=run.boss(),boss=bossBody instanceof JourneyBoss?bossBody:undefined;
   if(run.selection.active){
-    if(!run.selection.canClose())return message('Connect the blue cells','Choose any ready blue cells. Use at least 3, then return to START. Avoid crossing your loop.');
-    const outcome=run.harvestPreview(),polygon=polygonFor(run.selection.path,run.board.anchors);
+    if(!view)return message('Connect the blue cells','Choose any ready blue cells. Use at least 3, then return to START. Avoid crossing your loop.');
+    const {outcome,polygon,targets}=view;
     if(outcome.poison>=run.integrity)return message('This loop will kill you','Too many purple cysts. Tap Cancel. Nudge a cyst away, then draw a clean loop.',-1,true);
     if(!run.selection.closed)return message('Return to START',`Move back to the first blue cell to close your loop. Then ${finishLower}.`);
+    if(outcome.practice&&outcome.rawFood>0)return message(`${finish} to practice`,'This food is already saved. You can try the loop for free.');
+    if(wouldStopCrossing(run,view))return message('Let one pearl swim through','This loop would take every remaining swimmer. Leave one outside and protect it from hunters.',-1,true);
     if(outcome.bossLayers>0)return message(`${finish} to attack`,'The boss is inside. This uses 3 charge and removes one of its remaining layers.',boss?.id);
     if(outcome.wardens>0)return message(`${finish} to break shields`,'Break both together, or the second within 18 seconds. '+(boss?'Then attack the Regent while OPEN.':'Then rescue the exposed pearl.'));
     if(outcome.purified>0)return message(`${finish} to clear poison`,`${outcome.purified} purple cysts will be safely removed. No health will be lost.`);
-    if(outcome.rescued>0)return message(`${finish} to rescue`,`${outcome.rescued} pearl spores are inside your loop.`);
+    if(outcome.rescued>0)return message(`${finish} to rescue`,outcome.rescued===1?'One pearl spore is inside your loop.':`${outcome.rescued} pearl spores are inside your loop.`);
     if(outcome.cellsRescued>0)return message(`${finish} to save your cell`,'This captures the amoeba and releases the blue cell back to your colony.');
     if(outcome.threats>0)return message(`${finish} to defend`,`This loop removes ${outcome.threats} threats to your colony.`);
-    const ids=run.preview(),shell=run.enemies.find(b=>b.kind==='shellback'&&ids.includes(b.id));
+    const shell=outcome.armorHits?run.enemies.find(b=>b.kind==='shellback'&&targets.includes(b.id)):undefined;
     if(shell)return message(`${finish} to crack its shell`,'Capture this armored hunter once more after your blue cells return.',shell.id);
     if(boss){
       const inside=boss.nuclei().filter(p=>contains(p,polygon)).length;
-      if(inside>0&&harvest.nourishment<3&&outcome.food===0)return message(`Need ${3-harvest.nourishment} more food charge`,'The boss is inside, but this loop cannot hurt it yet. Cancel and collect green food first.',boss.id);
+      if(inside>0&&harvest.nourishment<3)return message(`Need ${3-harvest.nourishment} more food charge`,outcome.food?
+        'Food in this loop charges your next attack. The boss takes no damage from this one.':
+        'The boss is inside, but this loop cannot hurt it yet. Cancel and collect green food first.',boss.id);
       if(inside>0&&harvest.nourishment>=3&&!boss.canTakePulse())return message('The boss is protected',protectionInstruction(boss),boss.id);
       if(inside===1&&boss.nuclei().length===2)return message('Include BOTH gold centers','The Conjoined has two hearts. Both must be inside the same closed loop.',boss.id);
       if(outcome.food===0&&harvest.nourishment>=3)return message('The boss is outside',"Move your loop around the boss's gold center. Tap Cancel to stop this loop.",boss.id);
@@ -111,7 +121,7 @@ export function nextAction(run:EncounterSimulation,clickMode=false):GuidanceMess
       if(body.cradle&&body.gateIds.length&&contains(body.nucleus,polygon))return message('The pearl is shielded','Capture its two small shield organisms first. The last shield exposes the pearl.',body.id);
     }
     if(outcome.food>0)return message(`${finish} to collect food`,`${outcome.food} food will be collected.`+(outcome.poison>0?` You will also lose ${outcome.poison} health.`:' No health will be lost.'),-1,outcome.poison>0);
-    if(previewWarning(run)==='Fit both glowing nuclei')return message('Include BOTH gold centers','This linked hunter has two hearts. Both must fit inside the same closed loop.');
+    if(previewWarning(run,view)==='Fit both glowing nuclei')return message('Include BOTH gold centers','This linked hunter has two hearts. Both must fit inside the same closed loop.');
     return message('Nothing useful inside',"Tap Cancel for free. Enclose an organism's center, then close your loop.");
   }
   let danger:Drifter|undefined,soonest=20;
@@ -121,6 +131,7 @@ export function nextAction(run:EncounterSimulation,clickMode=false):GuidanceMess
   if(danger)return message('Protect the mother first',`About ${Math.ceil(soonest)}s until it eats a health core. Enclose ${danger.kind==='twinspore'?'BOTH gold centers':'its gold center'}, then close and ${finishLower}.`,danger.id,true);
   for(const hunter of run.enemies){
     const prey=hunter.huntTarget>=0?harvest.ecology.foodWeb.preyFor(run,hunter):undefined;
+    if(prey?.story==='escort'&&harvest.passage?.arrived===0)return message('Protect the swimmers','Catch the hunter. Leave at least one young pearl in the water to reach the far shore.',hunter.id,true);
     if(prey?.kind==='spore')return message('A hunter wants the spore','Rescue the pearl-white spore. Catch both together for an optional reward.',prey.id,true);
     if(hunter.carriedFood>0)return message("Recover the hunter's meal",`It swallowed ${hunter.carriedFood} food and is moving slowly while digesting. Capture it to recover the food.`,hunter.id);
   }
@@ -141,24 +152,35 @@ export function nextAction(run:EncounterSimulation,clickMode=false):GuidanceMess
   }
   const parasite=run.enemies.find(b=>b instanceof EcologyEnemy&&b.kind==='parasite'&&b.latched);
   if(parasite)return message('Free the blocked cell','Capture the coral parasite at the other end of its pink tether. Use the cells around its body.',parasite.id);
-  if(spec.mode==='rescue'&&harvest.rescued<spec.target){
+  if(harvest.passage){
+    const swimmer=run.enemies.find(b=>harvest.passage?.ids.includes(b.id));
+    if(harvest.passage.arrived===0)return message('Let one pearl reach the shore','Guard the arc from hunters. Keep two young safe from the same group. At least one must swim all the way.',swimmer?.id);
+    if(harvest.objectiveCount()<spec.target)return message('Keep one more pearl safe','Loop around another young pearl or protect it until it reaches shore.',swimmer?.id);
+  }else if(spec.mode==='rescue'&&harvest.rescued<spec.target){
     const spore=run.enemies.find((b):b is HarvestOrganism=>b instanceof HarvestOrganism&&b.kind==='spore'&&!b.visitor&&b.lifetime()-b.age<18);
     if(spore)return message('Rescue the fading spore',`It escapes in ${Math.ceil(spore.lifetime()-spore.age)}s. Enclose the pearl-white center before collecting more food.`,spore.id,true);
   }
   const divider=run.enemies.find((b):b is EcologyEnemy=>b instanceof EcologyEnemy&&b.kind==='divider'&&!b.daughter&&b.splitRemaining()<7);
   if(divider)return message('Divider is about to split',`Two hunters in ${Math.ceil(divider.splitRemaining())}s. Capture the ribbed blue body now, or catch both young hunters together.`,divider.id,true);
   const helpers=run.phages.freeCluster(),host=helpers&&!run.phages.learned?run.phages.nearestHost(run,helpers.nucleus,180):undefined;
-  if(host)return message('Put the tiny phages to work','Drag the silver cluster toward the copper rod. It ruptures after 9s. You can also loop around the bacterium yourself.',host.id);
+  if(host)return message('Put the tiny phages to work',(clickMode?'Tap the silver cluster, then the copper rod.':'Drag the silver cluster toward the copper rod.')+' It bursts in 9s. Or loop around the thief now.',host.id);
   const infected=run.enemies.find((b):b is Bacterium=>b instanceof Bacterium&&b.infectionAge>=0);
-  if(infected)return message(`Phages are treating the thief · ${Math.ceil(infected.infectionRemaining())}s`,'Keep collecting food. When the bacterium ruptures, loop around the food it releases.',infected.id);
+  if(infected)return message(`Phages are treating the thief · ${Math.ceil(infected.infectionRemaining())}s`,infected.storedFood?
+    `${infected.storedFood} food inside. Loop around the green food after the burst.`:'No food inside. The burst removes this threat. Keep feeding.',infected.id);
   const thief=run.enemies.find((b):b is EcologyEnemy=>b instanceof EcologyEnemy&&['grazer','bacterium'].includes(b.kind)&&b.storedFood>0&&harvest.nourishment<spec.food);
-  if(thief)return message('Recover the stolen food',`This grazer carries ${thief.storedFood} food. Enclose its gold center to get that food back before it swims away.`,thief.id);
+  if(thief)return message('Recover the stolen food',`This ${thief.kind} carries ${thief.storedFood} food. Loop around its center before it swims away.`,thief.id);
   const foodLeft=Math.max(0,spec.food-harvest.nourishment);
   if(foodLeft>0){
     const event=harvest.events.sample(run),food=run.enemies.find(b=>harvest.events.food.includes(b.id));
     if(event&&event.age>=0&&event.age<22&&food)return event.kind==='hatching'?
       message('Harvest before the garden wakes',`Cysts hatch in ${Math.ceil(22-event.age)}s. Loop around green food now; leave the purple cysts outside.`,food.id):
       message('Catch the drifting bloom','Loop around this passing green bloom. A food thief follows it.',food.id);
+    if(spec.currentFork){
+      const currentFood=run.enemies.find(b=>b.kind==='food'&&(b.story==='channel'||b.story==='shelter'));
+      if(currentFood)return run.habitatChoice==='refuge'?
+        message('Feed in the sheltered eddies','Green food circles in three small pockets. Draw a loop around one cluster at a time.',currentFood.id):
+        message('Catch food in the channel','The current carries food to the right. Close a loop ahead of the greens and watch the preview.',currentFood.id);
+    }
     return message(`Collect ${foodLeft} more food`,'Loop around green organisms. Leave purple spikes outside to avoid losing health.',targetOfKind(run,'food'));
   }
   if(harvest.hunterQuota()>harvest.huntersCaptured){
@@ -178,6 +200,7 @@ export function nextAction(run:EncounterSimulation,clickMode=false):GuidanceMess
 }
 type Meal=Partial<HarvestResult>;
 export function captureSummary(meal:Meal):string{
+  if(meal.practice&&meal.rawFood)return 'Practice · food already saved';
   const parts:string[]=[];
   if(meal.food)parts.push(`+${meal.food} food`);
   if(meal.bossLayers)parts.push('Boss hit · −3 charge');
@@ -186,7 +209,8 @@ export function captureSummary(meal:Meal):string{
   if(meal.cellsRescued)parts.push('Blue cell freed');
   if(meal.purified)parts.push(`${meal.purified} cysts neutralized`);
   if(meal.threats)parts.push(`${meal.threats} threats removed`);
-  if(meal.armorHits)parts.push('Armor cracked');
+  if(meal.armorHits)parts.push(meal.valid?'Armor cracked':'Cracks armor · one more hit');
+  if(meal.frenzy)parts.push('START stays ready');
   return parts.length?parts.join(' · '):'Nothing captured';
 }
 export function captureHealthText(meal:Meal,health:number):string{
@@ -202,24 +226,35 @@ export function foodBonusText(meal:Meal):string{
 export class CaptureFeedback {
   previousPoison=-1;warningRemaining=0;warningSerial=0;outcome:HarvestOutcome|undefined;
   clear():void{this.previousPoison=-1;this.warningRemaining=0;this.outcome=undefined;}
-  observe(run:EncounterSimulation,delta:number):void{
+  advance(delta:number):void{this.warningRemaining=Math.max(0,this.warningRemaining-delta);}
+  observe(run:EncounterSimulation,delta:number,view=run.selectionPreview()):void{
     if(run.state==='paused')return;
-    this.warningRemaining=Math.max(0,this.warningRemaining-delta);
-    if(run.state!=='active'||!run.selection.canClose()){this.previousPoison=-1;this.outcome=undefined;return;}
-    this.outcome=run.harvestPreview();
+    this.advance(delta);
+    if(!view){this.clear();return;}
+    this.outcome=view.outcome;
     if(this.previousPoison>=0&&this.outcome.poison>this.previousPoison){this.warningRemaining=1.8;this.warningSerial++;}
     this.previousPoison=this.outcome.poison;
   }
 }
-export function selectedLoopConfidence(run:EncounterSimulation,feedback?:CaptureFeedback){
-  if(run.state!=='active'||!run.selection.canClose())return;
-  const outcome=run.harvestPreview(),strain=penalty(run.selection.path,run.board.anchors);
+export function selectedLoopConfidence(run:EncounterSimulation,feedback?:CaptureFeedback,view=run.selectionPreview()){
+  if(!view)return;
+  const {outcome}=view,strain=penalty(run.selection.path,run.board.anchors);
   const returnTime=recovery(run.mutations,run.selection.path.length,run.board.tuning.recovery_seconds)+strain;
   const bonus=foodBonusText(outcome),timing=`Cells return in ${returnTime.toFixed(1)}s`+(strain>=0.1?` · long links +${strain.toFixed(1)}s`:'');
-  const poisonEntered=(feedback?.warningRemaining??0)>0&&outcome.poison>0;
-  return {outcome,poisonEntered,returnTime,strain,warning:previewWarning(run),
+  const previous=feedback?.previousPoison??-1;
+  const poisonEntered=outcome.poison>0&&((feedback?.warningRemaining??0)>0||(previous>=0&&outcome.poison>previous));
+  const details:string[]=[];
+  if(outcome.salvage)details.push(`Includes ${outcome.salvage} stolen food recovered`);
+  if(bonus)details.push('Includes '+bonus);
+  if(outcome.filtered)details.push(`${outcome.filtered} cyst filtered`);
+  if(run.harvest.spec.mode==='boss'){
+    const charge=Math.min(6,run.harvest.nourishment-3*outcome.bossLayers+outcome.food);
+    details.push(`Charge after capture ${charge}/6 · 3 per hit`);
+  }
+  details.push(timing);
+  return {outcome,poisonEntered,returnTime,strain,warning:previewWarning(run,view),
     summary:(poisonEntered?'POISON ENTERED · ':'')+captureSummary(outcome)+' · '+captureHealthText(outcome,run.integrity),
-    detail:(bonus?'Includes '+bonus+' · ':'')+timing};
+    detail:details.join(' · ')};
 }
 export function guidanceGoals(run:EncounterSimulation):string[]{
   const h=run.harvest,s=h.spec;
@@ -227,6 +262,8 @@ export function guidanceGoals(run:EncounterSimulation):string[]{
     ['Wait through its inhale; attack during the 16-second exhale.','Break both shields together, or the second within 18 seconds.','Enclose BOTH hearts. They spread farther after each hit.'][Math.floor(run.stageIndex/4)],
     'Hit 3 times. '+(run.stageIndex===11?'Young pairs hatch nearby. Catch them before they reach Mother.':'Recharge with green food between attacks.')];
   const result=[`Collect ${s.food} green food.`];
+  if(s.escort)return [...result,'Keep two of the three young pearls safe in one group.','At least one must swim all the way to shore. Rescue or protect the others.'];
+  if(s.currentFork)result.push('Choose the fast channel or three sheltered eddies. Watch where the food moves.');
   switch(s.mode){
     case 'feed':if(h.hunterQuota()>0)result.push(`Capture ${h.hunterQuota()} approaching hunters before leaving.`);break;
     case 'rescue':result.push(`Rescue ${s.target} pearl-white spores.`);break;

@@ -1,3 +1,5 @@
+import {RenderDeadline} from './simulationClock';
+import {LoopPortrait} from './LoopPortrait';
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {AppPressable as Pressable,AppText as Text,useAppearance} from './AccessibleText';
 import {AppState,KeyboardAvoidingView,Modal,Platform,ScrollView,StyleSheet,TextInput,View} from 'react-native';
@@ -5,7 +7,7 @@ import {Canvas,Circle,Group,Image,RadialGradient,Skia,useImage,vec} from '@shopi
 import type {SkImage} from '@shopify/react-native-skia';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import type {JourneyProfile} from '../storage/journeyProfile';
-import {renameResident,residentHabit,residentLabel,residentMaturity,residentOrigin,residentRelationship,welcomeResidents} from '../storage/journeyProfile';
+import {toggleResidentFavorite,renameResident,residentHabit,residentLabel,residentMaturity,residentOrigin,residentRelationship,welcomeResidents} from '../storage/journeyProfile';
 import {buildHomePond,HomePondClock,POND_PAGE_SIZE,sampleHomePond} from '../pond/homePond';
 import type {HomePondFrame} from '../pond/homePond';
 import {capacityForStage} from '../campaign/journeyPlan';
@@ -92,12 +94,13 @@ export function HomePondScreen({profile,onBack,onProfileChange,readOnly=false,sa
   const clock=arrival.clock;
   useEffect(()=>{
     if(renameToken||(reducedMotion&&clock.welcomeRemaining<=0))return;
+    const render=new RenderDeadline();
     let frame=0,last:number|undefined,accumulator=0,active=AppState.currentState==='active';
     const listener=AppState.addEventListener('change',state=>{active=state==='active';last=undefined;accumulator=0;});
     const animate=(now:number)=>{
       if(active){
         accumulator+=last===undefined?0:Math.min(0.1,Math.max(0,(now-last)/1000));
-        if(accumulator>=1/30){
+        if(render.due(now)&&accumulator>0){
           const welcomed=clock.step(accumulator,{reducedMotion});accumulator=0;
           if(welcomed.length&&!readOnly)update.current(current=>welcomeResidents(current,welcomed));
           setFrame(value=>value+1);
@@ -117,6 +120,12 @@ export function HomePondScreen({profile,onBack,onProfileChange,readOnly=false,sa
     setSelectedToken(layout.residents[index].record.token);
   };
   const turn=(direction:number)=>{setPage(Math.max(0,Math.min(layout.pageCount-1,layout.page+direction)));setSelectedToken('');};
+  const favorites=useMemo(()=>profile.residents.filter(r=>r.favorite),[profile.residents]);
+  const nextFavorite=()=>{
+    if(!favorites.length)return;
+    const target=favorites[(favorites.findIndex(r=>r.token===selectedToken)+1)%favorites.length];
+    setPage(Math.floor(profile.residents.indexOf(target)/POND_PAGE_SIZE));setSelectedToken(target.token);
+  };
   const closeRename=()=>setRenameToken('');
   const saveName=()=>{if(readOnly)return;update.current(current=>renameResident(current,renameToken,name));closeRename();};
   return <View style={shared.root}>
@@ -138,9 +147,16 @@ export function HomePondScreen({profile,onBack,onProfileChange,readOnly=false,sa
           <Text accessibilityRole="header" style={shared.title}>{residentLabel(record)}</Text>
           {!!record.nickname&&<Text style={shared.caption}>{formDefinition(record.form)?.name??'Pearl spore'}</Text>}
           <Text style={shared.body}>{residentOrigin(record)}</Text>
+          {record.loop&&<>
+            <Text style={shared.eyebrow}>YOUR RESCUE LOOP</Text>
+            <LoopPortrait polygon={record.loop.polygon} positions={[record.loop.pearl]} kinds={['spore']}
+              label={`The ${record.loop.polygon.length}-cell loop that brought ${residentLabel(record)} home`}/>
+          </>}
           <Text style={styles.relationship}>{residentRelationship(profile,record,selected.companion)}</Text>
           <Text style={shared.caption}>{residentHabit(record)}</Text>
           <Text style={shared.caption}>{residentMaturity(profile,record)>=1?'Fully grown in your care.':'Growing with each new encounter.'}</Text>
+          <CollectionButton label={record.favorite?'Remove favorite':'Add to favorites'} disabled={readOnly}
+            onPress={()=>update.current(current=>toggleResidentFavorite(current,record.token))}/>
           <CollectionButton label={record.nickname?'Change its name':'Give it a name'} disabled={readOnly}
             onPress={()=>{setName(record.nickname??'');setRenameToken(record.token);}}/>
         </>:<>
@@ -152,6 +168,7 @@ export function HomePondScreen({profile,onBack,onProfileChange,readOnly=false,sa
           <CollectionButton label="Previous resident" onPress={()=>choose(-1)} style={styles.flexButton}/>
           <CollectionButton label="Next resident" onPress={()=>choose(1)} style={styles.flexButton}/>
         </View>}
+        {favorites.length>0&&<CollectionButton label={`Next favorite · ${favorites.length}`} onPress={nextFavorite}/>}
         <View style={styles.gardens}>
           <Text accessibilityRole="header" style={styles.gardenTitle}>Pond gardens · {layout.gardens.length} of 3</Text>
           {(Object.keys(KEEPSAKES) as Feat[]).map(id=>{

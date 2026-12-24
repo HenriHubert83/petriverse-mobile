@@ -1,3 +1,4 @@
+import {RenderDeadline} from './simulationClock';
 import React,{useEffect,useMemo,useState} from 'react';
 import {AppState,Image,StyleSheet,View} from 'react-native';
 import {EncounterView} from '../rendering/EncounterView';
@@ -21,11 +22,12 @@ export function TitleScene({preferences}:{preferences:Readonly<Preferences>}){
   useEffect(()=>{
     pond.advance(0,{reducedMotion,visualQuality});refresh(value=>value+1);
     if(!active||reducedMotion)return;
+    const render=new RenderDeadline();
     let frame=0,previous:number|undefined,elapsed=0,cancelled=false;
     const animate=(timestamp:number)=>{
       if(cancelled)return;
       elapsed+=previous===undefined?0:Math.max(0,Math.min(.1,(timestamp-previous)/1000));previous=timestamp;
-      if(elapsed>=1/30){pond.advance(elapsed,{visualQuality});elapsed=0;refresh(value=>value+1);}
+      if(render.due(timestamp)&&elapsed>0){pond.advance(elapsed,{visualQuality});elapsed=0;refresh(value=>value+1);}
       frame=requestAnimationFrame(animate);
     };
     frame=requestAnimationFrame(animate);

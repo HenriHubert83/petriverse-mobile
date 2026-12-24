@@ -1,18 +1,20 @@
 import React from 'react';
 import {StyleSheet,View} from 'react-native';
-import type {EncounterSimulation} from '../engine/encounterSimulation';
+import type {EncounterSimulation,SelectionPreview} from '../engine/encounterSimulation';
 import {AppText as Text} from './AccessibleText';
 import {nextAction,selectedLoopConfidence} from './gameGuidance';
 import type {CaptureFeedback} from './gameGuidance';
 
 /** Place inside the scrolling sidebar. The caller owns the simulation clock. */
-export function GameplayGuidance({run,clickMode=false,feedback}:{run:EncounterSimulation;clickMode?:boolean;feedback?:CaptureFeedback}){
+export function GameplayGuidance({run,clickMode=false,feedback,preview:selection=run.selectionPreview()}:
+  {run:EncounterSimulation;clickMode?:boolean;feedback?:CaptureFeedback;preview?:SelectionPreview|null}){
   if(run.state!=='active')return null;
-  const action=nextAction(run,clickMode),preview=selectedLoopConfidence(run,feedback),event=run.harvest.events.sample(run);
+  const action=nextAction(run,clickMode,selection),preview=selectedLoopConfidence(run,feedback,selection),event=run.harvest.events.sample(run);
+  const warn=preview?.poisonEntered&&!action.urgent;
   return <View style={styles.group}>
-    <View style={[styles.card,action.urgent&&styles.danger]}>
-      <Text accessibilityRole="header" style={styles.title}>{action.title}</Text>
-      <Text style={styles.detail}>{action.detail}</Text>
+    <View style={[styles.card,(action.urgent||warn)&&styles.danger]}>
+      <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={styles.title}>{warn?'Poison entered the loop':action.title}</Text>
+      <Text style={styles.detail}>{warn?'Cancel or reshape your loop to keep the purple cyst out.':action.detail}</Text>
     </View>
     {preview&&<View style={[styles.card,preview.outcome.poison>0&&styles.danger]}>
       <Text style={styles.eyebrow}>CAPTURE PREVIEW</Text>

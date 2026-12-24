@@ -24,8 +24,9 @@ import type {CellReturn} from '../ecology/amoebaSystem';
 import {validExpeditions} from '../campaign/expeditionCreatures';
 import type {ExpeditionVisit} from '../campaign/expeditionCreatures';
 import {visitorForm} from '../campaign/journeyDiscoveries';
+import {readRescueLoop} from '../campaign/rescueLoop';
 
-export const JOURNEY_SAVE_VERSION=3;
+export const JOURNEY_SAVE_VERSION=4;
 export class UnsupportedSaveVersionError extends Error {
   constructor(){super('This journey was saved by a newer version of Petriverse. Update the app to continue.');this.name='UnsupportedSaveVersionError';}
 }
@@ -74,7 +75,13 @@ function growth(value:unknown):Record<number,GrowthRole>{
     if(!['1','5'].includes(key)||!['guard','feeder'].includes(String(entry)))throw Error('Invalid saved growth role');result[Number(key)]=entry as GrowthRole;
   }return result;
 }
-function specimens(value:unknown):RescuedSpecimen[]{return array(value,v=>{const p=object(v);return {token:text(p.token,200),form:text(p.form,200),stage:integer(p.stage,0,11),encounter:integer(p.encounter,1,15),rare:bool(p.rare),story:text(p.story)};},4096);}
+function specimens(value:unknown):RescuedSpecimen[]{
+  return array(value,v=>{
+    const p=object(v);
+    return {token:text(p.token,200),form:text(p.form,200),stage:integer(p.stage,0,11),encounter:integer(p.encounter,1,15),
+      rare:bool(p.rare),story:text(p.story),...(p.loop===undefined?{}:{loop:readRescueLoop(p.loop)})};
+  },4096);
+}
 function awards(value:unknown):MasteryAward[]{return array(value,v=>{const p=object(v),key=text(p.id,64);if(!Object.hasOwn(FEATS,key))throw Error('Invalid saved mastery');return {id:key as Feat,stage:integer(p.stage,0,11),encounter:text(p.encounter,200),title:text(p.title),detail:text(p.detail),food:integer(p.food,0,1)};},45);}
 function motherMask(value:unknown,capacity:number,integrity:number):boolean[]{
   const lost=array(value,bool,7,7),active=[0,2,4,...(capacity>=4?[1]:[]),...(capacity>=5?[3]:[]),...(capacity>=6?[5]:[]),...(capacity>=7?[6]:[])];
@@ -118,7 +125,11 @@ function captureResult(value:unknown):(HarvestResult&{strain?:number})|undefined
   for(const [k,v] of Object.entries(object(p.foodBonuses))) {
     if(!['fission','elastic','feast','grazer','symbiosis','catalyst','feeder'].includes(k))throw Error('Invalid saved food bonus');foodBonuses[k]=integer(v);
   }
-  return {valid:true,...values,...(p.strain===undefined?{}:{strain:number(p.strain,0)}),foodBonuses,nodes,polygon,positions,preyKinds,preyForms,ids:unique(array(p.ids,id,4096)),
+  return {valid:true,...values,...(p.strain===undefined?{}:{strain:number(p.strain,0)}),
+    ...(p.practice===undefined?{}:{practice:bool(p.practice)}),
+    ...(p.frenzy===undefined?{}:{frenzy:bool(p.frenzy)}),
+    ...(p.escortRescued===undefined?{}:{escortRescued:integer(p.escortRescued,0,3)}),
+    foodBonuses,nodes,polygon,positions,preyKinds,preyForms,ids:unique(array(p.ids,id,4096)),
     captureGrade:text(p.captureGrade),mastery:array(p.mastery,v=>{const k=text(v,64);if(!Object.hasOwn(FEATS,k))throw Error('Invalid saved capture mastery');return k as Feat;},3)};
 }
 export function captureEncounter(run:EncounterSimulation){
@@ -131,6 +142,7 @@ export function captureEncounter(run:EncounterSimulation){
     cells:run.cells.map(c=>pick(c,['remaining','duration','captor','lost'])),
     mother:pick(run.motherDamage,['lost','bites','serial']),
     harvest:{...pick(run.harvest,HARVEST_NUMBERS),visitorAt:run.harvest.visitorAt,visitorSpawned:run.harvest.visitorSpawned,visited:[...run.harvest.visited],lossTitle:run.harvest.lossTitle,lossReason:run.harvest.lossReason,
+      passage:clone(run.harvest.passage),fractureSupplied:run.harvest.fractureSupplied,
       ecology:{...pick(run.harvest.ecology,['notice','noticeTime','nextWave','wave','pending']),foodWeb:pick(run.harvest.ecology.foodWeb,['eatenFood','escapedSpores'])},
       events:{...pick(run.harvest.events,['at','born','warned','woken','wakeWarned','food','sites']),kind:run.harvest.events.kind??null}},
     lesson:pick(run.lesson,['stepIndex','nodes']),nudge:pick(run.nudge,['cooldown','learned','rippleOrigin','rippleVector']),
@@ -144,7 +156,7 @@ export function captureEncounter(run:EncounterSimulation){
 }
 export type EncounterSnapshot=ReturnType<typeof captureEncounter>;
 export interface JourneySnapshot {
-  format:'petriverse-mobile-journey';version:3;creatureContentEnabled:boolean;habitatContentEnabled:boolean;colonyId:ColonyId;seed:number;route:JourneySpec[];index:number;retries:number;finished:boolean;
+  format:'petriverse-mobile-journey';version:4;replay:boolean;creatureContentEnabled:boolean;habitatContentEnabled:boolean;colonyId:ColonyId;seed:number;route:JourneySpec[];index:number;retries:number;finished:boolean;
   offers:string[];handledCompletion:number;rng:RandomSnapshot;checkpoint:{colony:ColonyState;rng:RandomSnapshot;retryHealing?:boolean;habitatChoice:HabitatId;habitatConfirmed:boolean};encounter:EncounterSnapshot;
 }
 export function readJourneyHeader(value:unknown){
@@ -154,8 +166,10 @@ export function readJourneyHeader(value:unknown){
   const legacy=version===1,creatureContentEnabled=legacy?false:bool(p.creatureContentEnabled);
   const legacyHabitats=version<3,habitatContentEnabled=legacyHabitats?false:bool(p.habitatContentEnabled),startingColony=legacyHabitats?'wanderer':colonyId(p.colonyId);
   if(habitatContentEnabled&&!creatureContentEnabled)throw Error('Habitat visitors require creature content');
-  const seed=integer(p.seed,0,0xffffffff),route=makeRoute(seed);
-  // This schema identifies the exact route generator. Future route changes require migration.
+  const replay=version>=4?bool(p.replay):false;
+  // A re-saved older journey retains its original recipe until a fresh start.
+  const revision=version>=4&&Array.isArray(p.route)&&p.route[0]?.revision===2?2:1;
+  const seed=integer(p.seed,0,0xffffffff),route=makeRoute(seed,revision);
   if(JSON.stringify(p.route)!==JSON.stringify(route))throw Error('Invalid or mismatched saved journey route');
   const index=integer(p.index,0,route.length-1),retries=integer(p.retries),finished=bool(p.finished),offers=traits(p.offers),handledCompletion=integer(p.handledCompletion,-1,index);
   const checkpoint=object(p.checkpoint,'retry checkpoint'),colony=readColony(checkpoint.colony,legacy,route,legacyHabitats,index),rng=SeededRandom.restore(p.rng),retryRng=SeededRandom.restore(checkpoint.rng);
@@ -166,18 +180,19 @@ export function readJourneyHeader(value:unknown){
   if(colony.capacity>capacityForStage(route[index].stage))throw Error('Invalid retry colony capacity');
   if(finished&&index!==route.length-1)throw Error('Invalid completed journey');
   const retryHealing=checkpoint.retryHealing===undefined?undefined:bool(checkpoint.retryHealing);
-  return {seed,route,index,retries,finished,offers,handledCompletion,colony,rng,retryRng,retryHealing,encounter:p.encounter,legacy,creatureContentEnabled,
+  return {seed,route,replay,index,retries,finished,offers,handledCompletion,colony,rng,retryRng,retryHealing,encounter:p.encounter,legacy,creatureContentEnabled,
     legacyHabitats,habitatContentEnabled,colonyId:startingColony,habitatChoice:choice,habitatConfirmed:confirmed};
 }
 export function restoreEncounter(value:unknown,spec:JourneySpec,seed:number,index:number,rng:SeededRandom,pauseOnResume=true,legacy=false,legacyHabitats=false):EncounterSimulation{
   const p=object(value,'encounter'),r=object(p.run,'encounter state'),capacity=capacityForStage(spec.stage);
   if(integer(r.maxIntegrity,3,7)!==capacity)throw Error('Invalid saved Mother capacity');
   const state=text(r.state,20);if(!STATE_VALUES.includes(state))throw Error('Invalid saved encounter state');
+  const route=makeRoute(seed,spec.revision??1);
   const run=new EncounterSimulation(spec,{seed,encounterIndex:index,maxIntegrity:capacity,integrity:integer(r.integrity,0,capacity),
     biomass:integer(r.biomass,0,30),mutations:traits(r.mutations),growthRoles:growth(r.growthRoles),content:true,hydrate:true,rng,
-    creatureContentEnabled:legacy?false:bool(r.creatureContentEnabled),expeditionRoster:legacy?[]:readExpeditions(r.expeditionRoster,makeRoute(seed)),
+    creatureContentEnabled:legacy?false:bool(r.creatureContentEnabled),expeditionRoster:legacy?[]:readExpeditions(r.expeditionRoster,route),
     habitatContentEnabled:legacyHabitats?false:bool(r.habitatContentEnabled),colonyId:legacyHabitats?'wanderer':colonyId(r.colonyId),
-    habitatHistory:legacyHabitats?{}:habitatHistory(r.habitatHistory,makeRoute(seed),index+1)});
+    habitatHistory:legacyHabitats?{}:habitatHistory(r.habitatHistory,route,index+1)});
   run.habitatChoice=legacyHabitats?'bloom':habitatId(r.habitatChoice);run.habitatConfirmed=legacyHabitats?true:bool(r.habitatConfirmed);run.habitatApplied=legacyHabitats?true:bool(r.habitatApplied);
   if((run.habitatApplied&&!run.habitatConfirmed)||(state==='brief'&&run.habitatContentEnabled&&run.habitatApplied)||
     (state!=='brief'&&run.habitatContentEnabled&&!run.habitatApplied)||
@@ -212,8 +227,9 @@ export function restoreEncounter(value:unknown,spec:JourneySpec,seed:number,inde
   const h=object(p.harvest,'harvest');Object.assign(run.harvest,numbers(h,HARVEST_NUMBERS));
   run.harvest.visitorAt=legacy?-1:number(h.visitorAt,-1,44);
   run.harvest.visitorSpawned=legacy?false:bool(h.visitorSpawned);
-  if(run.habitatContentEnabled&&run.habitatApplied&&run.habitatChoice==='refuge'&&run.harvest.visitorAt!==36)throw Error('Missing sheltered visitor');
-  if((run.harvest.visitorAt!==-1&&run.harvest.visitorAt<36)||
+  const refuge=run.habitatContentEnabled&&run.habitatApplied&&run.habitatChoice==='refuge';
+  if(refuge&&run.harvest.visitorAt!==(spec.revision===2?16:36))throw Error('Missing sheltered visitor');
+  if((!refuge&&run.harvest.visitorAt!==-1&&run.harvest.visitorAt<36)||
     (!run.creatureContentEnabled&&(run.harvest.visitorAt!==-1||run.harvest.visitorSpawned))||
     (run.harvest.visitorSpawned&&(run.harvest.visitorAt<0||run.stageElapsed<run.harvest.visitorAt)))throw Error('Invalid saved visitor timing');
   for(const key of HARVEST_NUMBERS)if(key!=='lastFlowTime'&&run.harvest[key]<0)throw Error('Invalid saved harvest counter');
@@ -237,6 +253,17 @@ export function restoreEncounter(value:unknown,spec:JourneySpec,seed:number,inde
   const waterHistory=array(p.waterPositions,v=>{const w=object(v);return {id:integer(w.id,1,run.nextEnemyId),position:point(w.position)};},4096);
   unique(waterHistory.map(v=>v.id));run.restoreWaterHistory(waterHistory);
   run.enemies=array(p.enemies,v=>restoreOrganism(v,run.board),2048);
+  run.harvest.fractureSupplied=spec.revision===2?bool(h.fractureSupplied):false;
+  if(run.harvest.fractureSupplied&&(spec.stage!==7||spec.mode!=='boss'||state==='brief'))throw Error('Unexpected Regent supply');
+  if(spec.escort){
+    const saved=object(h.passage,'escort');
+    const ids=unique(array(saved.ids,v=>integer(v,1,run.nextEnemyId),3,3));
+    const arrived=integer(saved.arrived,0,3),rescued=integer(saved.rescued,0,3);
+    const active=run.enemies.filter(body=>body.story==='escort');
+    if(active.some(body=>body.kind!=='spore'||!ids.includes(body.id))||arrived+rescued+active.length>3)
+      throw Error('Inconsistent saved brood');
+    run.harvest.passage={ids,arrived,rescued};
+  }else if(h.passage!=null||run.enemies.some(body=>body.story==='escort'))throw Error('Unexpected brood');
   const helpers=run.enemies.filter(body=>body.visitor);
   if(helpers.length>1||helpers.some(body=>!run.harvest.visitorSpawned||body.form!==visitorForm(spec.stage)))throw Error('Inconsistent helper visitor');
   const phages=object(p.phages,'phages');run.phages.burstSerial=integer(phages.serial);run.phages.learned=bool(phages.learned);

@@ -5,20 +5,21 @@ import type {RescuedSpecimen} from '../engine/encounterSimulation';
 import {UnsupportedSaveVersionError} from './saveRepository';
 import {formDefinition} from '../content/creatureCatalogue';
 import {dishForStage} from '../campaign/journeyPlan';
+import {readRescueLoop} from '../campaign/rescueLoop';
 import {godotStringHash} from '../pond/godotHash';
 
 export interface ProfileResident extends RescuedSpecimen {
-  arrivedAfter:number;welcomed:boolean;nickname?:string;
+  arrivedAfter:number;welcomed:boolean;nickname?:string;favorite?:boolean;
 }
 export interface PondMemory {token:string;id:string;stage:number}
 export interface JourneyProfile {
   version:1;
-  discovered:string[];introducedSpecies:string[];offeredSpecies:string[];
+  discovered:string[];introducedSpecies:string[];watchedSpecies:string[];offeredSpecies:string[];
   residents:ProfileResident[];clearedEncounters:string[];lastColonyTraits:string[];pondMemories:PondMemory[];
   deepestDish:number;victories:number;bestScore:number;completedSeeds:number[];
 }
 export function createJourneyProfile():JourneyProfile{
-  return {version:1,discovered:[],introducedSpecies:[],offeredSpecies:[],residents:[],clearedEncounters:[],
+  return {version:1,discovered:[],introducedSpecies:[],watchedSpecies:[],offeredSpecies:[],residents:[],clearedEncounters:[],
     lastColonyTraits:[],pondMemories:[],deepestDish:0,victories:0,bestScore:0,completedSeeds:[]};
 }
 const plain=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -44,6 +45,7 @@ export function parseJourneyProfile(value:unknown):JourneyProfile{
   const field=(name:string,fallback:unknown)=>Object.hasOwn(value,name)?value[name]:legacy?fallback:invalid();
   const profile:JourneyProfile={
     version:1,discovered:strings(field('discovered',[])),introducedSpecies:strings(field('introducedSpecies',[])),
+    watchedSpecies:value.watchedSpecies===undefined?[]:strings(value.watchedSpecies),
     offeredSpecies:strings(field('offeredSpecies',[])),clearedEncounters:strings(field('clearedEncounters',[])),
     lastColonyTraits:strings(field('lastColonyTraits',[])),deepestDish:number(field('deepestDish',0),3),
     victories:number(field('victories',0)),bestScore:number(field('bestScore',0)),
@@ -60,6 +62,8 @@ export function parseJourneyProfile(value:unknown):JourneyProfile{
       rare:boolean(data.rare??(legacy?false:undefined)),story:string(data.story??(legacy?'':undefined),256,true),
       arrivedAfter:number(data.arrivedAfter??(legacy?0:undefined)),welcomed:boolean(data.welcomed??(legacy?true:undefined))};
     if(resident.encounter<1||tokens.has(resident.token))return invalid();
+    if(data.loop!==undefined)resident.loop=readRescueLoop(data.loop);
+    if(data.favorite!==undefined)resident.favorite=boolean(data.favorite);
     if(data.nickname!==undefined){
       resident.nickname=string(data.nickname,48,true);
       if(Array.from(resident.nickname).length>24)return invalid();
@@ -87,6 +91,10 @@ export function renameResident(profile:JourneyProfile,token:string,nickname:stri
   const clean=Array.from(nickname.replace(/[\n\r\t]/g,' ').trim()).slice(0,24).join('');
   if((resident.nickname??'')===clean)return profile;
   return {...profile,residents:profile.residents.map(r=>r.token===token?{...r,nickname:clean}:r)};
+}
+export function toggleResidentFavorite(profile:JourneyProfile,token:string):JourneyProfile{
+  if(!profile.residents.some(r=>r.token===token))return profile;
+  return {...profile,residents:profile.residents.map(r=>r.token===token?{...r,favorite:!r.favorite}:r)};
 }
 export function welcomeResidents(profile:JourneyProfile,tokens:readonly string[]):JourneyProfile{
   const welcomed=new Set(tokens);
@@ -133,7 +141,12 @@ export function residentOrigin(resident:ProfileResident):string{
 // Observation is idempotent across periodic saves, restored games and retries.
 // Return the same object if nothing changed, allowing the caller to avoid needless writes.
 export function observeJourney(profile:JourneyProfile,session:JourneySession):JourneyProfile{
-  const next=parseJourneyProfile(profile),run=session.current;let changed=false;
+  if(session.replay)return profile;
+  // Copy only the arrays that may grow during observation. A routine
+  // autosave should not parse every resident's polygon a second time.
+  const next={...profile,residents:[...profile.residents],discovered:[...profile.discovered],
+    clearedEncounters:[...profile.clearedEncounters],completedSeeds:[...profile.completedSeeds],
+    pondMemories:[...profile.pondMemories]},run=session.current;let changed=false;
   const residentTokens=new Set(next.residents.map(r=>r.token));
   for(const specimen of run.rescuedSpecimens){
     if(residentTokens.has(specimen.token))continue;

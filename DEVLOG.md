@@ -302,3 +302,27 @@
 
 - Henri approved reducing The Regent breaks experiment timer from 120 to 60 seconds. The limited food supply and boss mechanics remain unchanged.
 - The updated timer applies when starting or retrying the experiment. No cloud build or store submission is included.
+
+## 2026-12-24 | Mobile performance and revised campaign
+
+Adapted gameplay from TheMarco/petriverse at 58df5d3 onto mobile 928188a. Fresh runs use the revised 15-encounter route. Low stays the default. The fixed simulation still runs at 60 steps per second and presentation targets 30 updates per second. No new runtime dependency or live 3D was added.
+
+- First lesson practice caps, shared loop forecast, armor, food theft, charge and poison guidance, loss diagrams and specific repair previews.
+- Early phage instruction, a current choice in encounter 8, Safe passage in encounter 12, revised boss pacing and supplies, and a free sixth-trait exchange after Glassgarden. One-minute Regent practice remains separate.
+- A weekly experiment asks for eight food in 45 seconds with no poison. Finished journeys can be replayed. Favorites, real rescue loops, an Unwatched journal filter, short captions and independent narration volume are local.
+- Cached board relationships, fluid neighbors, quality-aware tracers, numeric trails and a deadline-based render gate. Briefings wait for input without a continuous redraw. The three habitats use stronger edge color with one, three or six plate reads depending on quality. Low uses the existing ambient atlas with live poses. Large travellers retain full optics. Rejected a 24-pose cache that added about 9 MiB and drifted visually.
+
+### Verification
+
+TypeScript passed. 372 tests passed using the command below. The separate soundscape binary provenance test was excluded. All 19 original Git object identities and sizes and all 20 derivative sizes matched repository metadata. No audio files changed.
+
+```sh
+npm run typecheck
+node --import tsx --test --test-skip-pattern='soundscape runtime copies' tests/*.test.ts
+```
+
+Local Node CPU medians against 928188a, nine measured runs after two warm-ups. Glassgarden board update fell from 155.08 to 81.28 microseconds. Low tracer updates fell from 100.72 to 30.50 and Low trail preparation from 208.51 to 49.69 microseconds. Synthetic callback streams at 59.94, 60, 90 and 120 Hz all yielded 1,800 presentations in one minute.
+
+CanvasKit CPU comparisons measured isolated operations. In alternating 320 × 320 Low background draws with an active wake and pulse, the median of five draws fell by 30.1% in Stillwater, 28.4% in Glassgarden and 29.2% in Blue Deep. The separate ten-creature atlas trial saved roughly 73 to 75% of its draw time. These percentages cannot be added or used to predict phone FPS.
+
+For native QA, compare release builds at the same seed and preset on Android and iOS. Check long sessions, open and closed loops under a stationary finger, quality switches, pinch and pan, resume, large travellers, reduced motion and thermal throttling. Observe presented frame intervals, input latency, peak memory and power. Device tests and store distribution are still pending.

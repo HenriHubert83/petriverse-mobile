@@ -82,3 +82,11 @@ Report the device/OS, step and any visible error. Backup fault injection is cove
 - Change audio, larger text, contrast, motion and quality. Compare drag and tap controls, assisted closure and held-loop slowdown at Fit and zoom.
 - Complete a journey and inspect the final live pond; open all three Experiments and confirm the saved journey is unchanged.
 - Listen for music crossfades, narration ducking, capture feedback and muted output. Verify native shader registration, readability, sustained frame time, memory and battery behavior on iOS and Android.
+
+## Revised mobile journey, 24 December 2026
+
+New journeys use route revision 2. Snapshot version 4 records the route revision, replay flag, escort cohort, boss fracture supplies and optional rescue geometry. The revision is part of the seeded route. Continuing a previous journey keeps its original recipe. Start a fresh journey to play the new campaign. No profile reset is needed.
+
+After finishing a journey, the title screen offers a replay of its seed, starting colony, route and expedition roster. This replaces the completed run in the journey slot. The replay can be resumed. Replay outcomes never grant another victory, best score, permanent discovery, resident, keepsake or colony unlock. Explicit journal viewing and Home Pond edits still work. The weekly experiment uses the UTC week and runs outside the journey and profile stores.
+
+The profile distinguishes a skipped introduction from a completed film. A favorite flag and a rescue polygon with the pearl's capture position belong to the individual resident. Older rescues and pearls that swim ashore have no recorded loop. Narration starts at the old effects level when a separate volume has never been saved.

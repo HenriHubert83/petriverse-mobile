@@ -27,7 +27,7 @@ export function SettingsScreen({value,onChange,onBack,onPrivacy,onRetry,error=''
       <Switch accessibilityLabel={label} accessibilityHint={description} value={Boolean(value[key])} disabled={readOnly}
         trackColor={{false:'#617574',true:'#688b44'}} thumbColor="#f0f6dc" onValueChange={enabled=>onChange({[key]:enabled})}/></View>;
   }
-  function volume(key:'musicVolume'|'effectsVolume',label:string){
+  function volume(key:'musicVolume'|'effectsVolume'|'narrationVolume',label:string){
     const amount=Math.round(value[key]*100);
     const adjust=(step:number)=>onChange({[key]:Math.max(0,Math.min(1,Math.round((value[key]+step)*100)/100))});
     return <View style={styles.row}><View style={styles.label} accessible accessibilityRole="adjustable" accessibilityLabel={label}
@@ -43,8 +43,8 @@ export function SettingsScreen({value,onChange,onBack,onPrivacy,onRetry,error=''
     <Text style={text}>Make the pond comfortable for you. Changes apply immediately.</Text>
     <Text accessibilityRole="header" style={heading}>Sound</Text>
     {toggle('muted','Mute all sound','Silence music, effects and discovery narration.')}
-    {volume('musicVolume','Music')}{volume('effectsVolume','Effects and narration')}
-    {toggle('subtitles','Discovery subtitles','Show the spoken introduction during each creature discovery.')}
+    {volume('musicVolume','Music')}{volume('effectsVolume','Effects')}{volume('narrationVolume','Discovery narration')}
+    {toggle('subtitles','Discovery subtitles','Show short phrases during discoveries. Pause to read the full transcript.')}
     <Text accessibilityRole="header" style={heading}>Comfort</Text>
     {toggle('reducedMotion','Reduced motion','Reduce decorative movement, pulses and transitions.')}
     {toggle('highContrast','High contrast','Strengthen text and gameplay outlines.')}

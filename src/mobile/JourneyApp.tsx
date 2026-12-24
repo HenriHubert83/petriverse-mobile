@@ -75,8 +75,8 @@ export function JourneyApp(){
     if(coordinator.session&&coordinator.screen==='game')void coordinator.interrupt();
     setFilm(id);
   },[coordinator]);
-  const closeFilm=useCallback((id:string,_completed:boolean)=>{
-    profileChange(profile=>markFilmIntroduced(profile,id));setFilm(undefined);
+  const closeFilm=useCallback((id:string,completed:boolean)=>{
+    profileChange(profile=>markFilmIntroduced(profile,id,completed));setFilm(undefined);
   },[profileChange]);
   useEffect(()=>{
     if((!panel&&!help)||panel==='experiments')return;
@@ -102,10 +102,10 @@ export function JourneyApp(){
   const {uiPress,playCue}=useSoundscape(coordinator.screen==='game'?coordinator.session?.current:undefined,prefs,{enabled:coordinator.loaded&&preferences.loaded&&panel!=='experiments',narrationActive:!!film,journeyComplete:coordinator.isFinished});
   const wrap=(content:React.ReactNode)=><AppearanceProvider value={prefs} onPressSound={uiPress}>{content}</AppearanceProvider>;
   if(!coordinator.loaded||!preferences.loaded)return wrap(<View style={styles.loading}><ActivityIndicator color="#c8dda4"/><Text style={styles.body}>Opening your pond…</Text></View>);
-  if(film)return wrap(<DiscoveryCinema speciesId={film} replaying={coordinator.profile.introducedSpecies.includes(film)} reducedMotion={prefs.reducedMotion}
-    muted={prefs.muted} effectsVolume={prefs.effectsVolume} subtitles={prefs.subtitles} onDismiss={closeFilm}/>);
+  if(film)return wrap(<DiscoveryCinema speciesId={film} replaying={coordinator.profile.watchedSpecies.includes(film)} reducedMotion={prefs.reducedMotion}
+    muted={prefs.muted} narrationVolume={prefs.narrationVolume} subtitles={prefs.subtitles} onDismiss={closeFilm}/>);
   if(panel==='journal')return wrap(<FieldJournal profile={coordinator.profile} onBack={back} onWatch={watch}
-    seenSpecies={coordinator.session?.current.seenSpecies} readOnly={!coordinator.canEditProfile} saving={coordinator.saving} error={coordinator.profileError} onRetrySave={retryProfile}/>);
+    seenSpecies={coordinator.session?.replay?undefined:coordinator.session?.current.seenSpecies} readOnly={!coordinator.canEditProfile} saving={coordinator.saving} error={coordinator.profileError} onRetrySave={retryProfile}/>);
   if(panel==='pond')return wrap(<HomePondScreen profile={coordinator.profile} onBack={back} onJournal={()=>{setPanelReturn('pond');setPanel('journal');}}
     onProfileChange={profileChange} reducedMotion={prefs.reducedMotion} readOnly={!coordinator.canEditProfile} saving={coordinator.saving} error={coordinator.profileError} onRetrySave={retryProfile}/>);
   if(panel==='experiments')return wrap(<ExperimentsScreen onBack={back} preferences={prefs}/>);
@@ -148,6 +148,7 @@ export function JourneyApp(){
       </>:<>
         {session&&<View style={styles.summary}>
           <Text style={styles.eyebrow}>{coordinator.isFinished?'JOURNEY COMPLETE':'YOUR COLONY IS WAITING'}</Text>
+          {session.replay&&<Text style={styles.detail}>Practice replay · seed {session.seed}</Text>}
           <Text style={styles.title}>{dishForStage(session.current.stageIndex).name}</Text>
           <Text style={styles.body}>Encounter {session.index+1} of {session.route.length} · {session.current.harvest.spec.name}</Text>
           <Text style={styles.detail}>Score {session.current.score} · {session.current.biomass} food saved</Text>
@@ -155,6 +156,11 @@ export function JourneyApp(){
         {coordinator.notice!==''&&<Text accessibilityLiveRegion="polite" style={styles.notice}>{coordinator.notice}</Text>}
         {coordinator.error!==''&&<Text accessibilityLiveRegion="polite" style={styles.error}>{coordinator.error}</Text>}
         {coordinator.canContinue&&<MenuButton label={coordinator.isFinished?'View your completed journey':'Continue your journey'} onPress={()=>coordinator.continueJourney()}/>}
+        {session&&coordinator.canStart&&coordinator.isFinished&&<>
+          <MenuButton label={`Replay journey · seed ${session.seed}`} quiet
+            onPress={()=>{void coordinator.startNew(false,()=>new JourneySession(session.seed,session.replayOptions()));}}/>
+          <Text style={styles.detail}>Replay replaces the finished journey with the same route. Your records and residents stay unchanged.</Text>
+        </>}
         {coordinator.canStart&&<MenuButton label={session?'Start a new journey':'Begin your journey'} onPress={requestNew} quiet={!!session}/>}
         {coordinator.canRetryLoad&&<MenuButton label="Retry loading" onPress={()=>{void coordinator.retryLoad();}}/>}
         {coordinator.error!==''&&session&&<MenuButton label="Try saving again" onPress={retrySave} disabled={coordinator.busy} quiet/>}

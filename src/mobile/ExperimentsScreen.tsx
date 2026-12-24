@@ -1,21 +1,20 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {AppState,BackHandler,ScrollView,StyleSheet,View} from 'react-native';
-import {Circle,Group,Path} from '@shopify/react-native-skia';
+import {Circle,Group} from '@shopify/react-native-skia';
 import {AppearanceProvider,AppPressable as Pressable,AppText as Text} from './AccessibleText';
 import {ProducerLab,EXPERIMENTS} from '../experiments/producerLab';
-import {BROOD_SAFE_NEEDED,CURRENT_GOAL,currentLayout,escortArc} from '../experiments/producerLabRules';
-import type {Point} from '../geometry/loopGeometry';
+import {BROOD_SAFE_NEEDED,CURRENT_GOAL} from '../experiments/producerLabRules';
+import {CurrentOverlay,EscortOverlay} from './CurrentOverlay';
 import {EncounterView} from '../rendering/EncounterView';
 import {WaterTracers} from '../rendering/waterTracers';
 import {GameFeel} from '../rendering/gameFeel';
 import {TouchController} from './touchController';
-import {SimulationClock} from './simulationClock';
+import {RenderDeadline,SimulationClock} from './simulationClock';
 import {DEFAULT_PREFERENCES} from '../settings/preferences';
 import type {Preferences} from '../settings/preferences';
 import {useSoundscape} from '../audio/useSoundscape';
 
 export interface ExperimentsScreenProps {onBack:()=>void;preferences?:Readonly<Preferences>}
-const path=(points:readonly Point[])=>points.length?`M ${points.map(point=>`${point.x} ${point.y}`).join(' L ')}`:'';
 function Button({label,onPress,disabled=false,quiet=false}:{label:string;onPress:()=>void;disabled?:boolean;quiet?:boolean}){
   return <Pressable accessibilityRole="button" accessibilityState={{disabled}} disabled={disabled} onPress={onPress}
     style={({pressed})=>[styles.button,quiet&&styles.quiet,(pressed||disabled)&&styles.dim]}><Text style={styles.buttonText}>{label}</Text></Pressable>;
@@ -23,23 +22,11 @@ function Button({label,onPress,disabled=false,quiet=false}:{label:string;onPress
 function LabOverlay({lab,reducedMotion}:{lab:ProducerLab;reducedMotion:boolean}){
   const center=lab.run.board.center,time=reducedMotion?0:lab.elapsed;
   if(lab.experiment===1){
-    const arc=escortArc(center),goal=arc[arc.length-1];
-    return <Group><Path path={path(arc)} style="stroke" strokeWidth={3} color="#8ce6d9" opacity={0.5}/>
-      <Circle cx={goal.x} cy={goal.y} r={16} color="#99ffcc" opacity={0.35}/><Circle cx={goal.x} cy={goal.y} r={16} style="stroke" strokeWidth={2} color="#ccffe5"/>
-      {lab.broods.map(brood=><Circle key={brood.body.id} cx={brood.body.nucleus.x} cy={brood.body.nucleus.y} r={18} style="stroke" strokeWidth={1.6} color="#ccffe5" opacity={0.7}/>)}
+    return <Group><EscortOverlay center={center} swimmers={lab.broods.map(entry=>entry.body)}/>
       {lab.hunterSchedule.filter(event=>event.warned&&!event.spawned).map(event=><Circle key={event.at} cx={event.position.x} cy={event.position.y}
         r={14+4*Math.sin(time*6)} style="stroke" strokeWidth={3} color="#ff8066" opacity={0.8}/>)}</Group>;
   }
-  if(lab.experiment===2&&lab.currentChoice){
-    const layout=currentLayout(lab.currentChoice,center);
-    if(lab.currentChoice==='channel')return <Group>{Array.from({length:7},(_,i)=>{
-      const x=center.x-270+i*88,y=layout.laneY;
-      return <Path key={i} path={`M ${x} ${y} L ${x+42} ${y} M ${x+30} ${y-7} L ${x+42} ${y} L ${x+30} ${y+7}`} style="stroke" strokeWidth={3} color="#80d9ff" opacity={0.8}/>;
-    })}</Group>;
-    return <Group>{layout.pockets.map((p,i)=><Path key={i} path={path(Array.from({length:25},(_,n)=>{
-      const angle=0.3+time*0.4+1.9*n/24;return {x:p.x+62*Math.cos(angle),y:p.y+62*Math.sin(angle)};
-    }))} style="stroke" strokeWidth={3} color="#80e6cc" opacity={0.7}/>)}</Group>;
-  }
+  if(lab.currentChoice)return <CurrentOverlay center={center} choice={lab.currentChoice} time={time}/>;
   if(lab.experiment===3&&lab.bossRef&&lab.bossPhase.phaseBroken)return <Circle cx={lab.bossRef.nucleus.x} cy={lab.bossRef.nucleus.y}
     r={58} style="stroke" strokeWidth={4} color="#ff7359" opacity={0.9}/>;
   return null;
@@ -73,13 +60,16 @@ export function ExperimentsScreen({onBack,preferences=DEFAULT_PREFERENCES}:Exper
   const running=active&&lab.phase==='playing'&&run.state==='active';
   useEffect(()=>{
     if(!running)return;
-    const clock=new SimulationClock();let frame=0,lastRender=-Infinity,disposed=false;
+    const clock=new SimulationClock(),render=new RenderDeadline();let frame=0,disposed=false;
     const tick=(now:number)=>{
       if(disposed)return;
-      clock.advance(now,true,delta=>{lab.update(delta*(preferences.deliberateCapture&&run.selection.closed?0.35:1));feedback(delta);});
-      if(now-lastRender>=1000/30){
-        tracers.sync(run.fluid.clock,preferences.reducedMotion?0:1,run.fluid,{key:`lab:${lab.experiment}`,dustSeed:lab.seed},preferences.visualQuality);
-        lastRender=now;refresh();
+      clock.advance(now,true,delta=>{
+        const dt=delta*(preferences.deliberateCapture&&run.selection.closed?0.35:1);
+        lab.update(dt,lab.experiment===4?delta:dt);feedback(delta);
+      });
+      if(render.due(now)){
+        tracers.sync(run.fluid.clock,preferences.reducedMotion?0:1,run.fluid,{key:`lab:${lab.experiment}`,dustSeed:run.runSeed},preferences.visualQuality);
+        refresh();
       }
       if(lab.phase==='playing'&&run.state==='active')frame=requestAnimationFrame(tick);else refresh();
     };frame=requestAnimationFrame(tick);
@@ -88,23 +78,25 @@ export function ExperimentsScreen({onBack,preferences=DEFAULT_PREFERENCES}:Exper
   const leave=()=>action(onBack),menu=()=>action(()=>lab.showMenu());
   if(lab.phase==='menu')return <AppearanceProvider value={preferences} onPressSound={uiPress}><View style={styles.root}><ScrollView contentContainerStyle={styles.menu}>
     <Text style={styles.eyebrow}>EXPERIMENTS · PRODUCER LAB</Text><Text style={styles.title}>Choose an experiment</Text>
-    <Text style={styles.body}>Practice three small challenges in their own dish.</Text>
+    <Text style={styles.body}>Practice a skill or try this week’s current. Your journey stays where you left it.</Text>
     {EXPERIMENTS.map(experiment=><View key={experiment.id} style={styles.experiment}>
       <Text style={styles.heading}>{experiment.id} · {experiment.title}</Text><Text style={styles.body}>{experiment.detail}</Text>
       <Button label={`Try ${experiment.title}`} onPress={()=>action(()=>lab.selectExperiment(experiment.id))}/>
     </View>)}<Button label="Return to title" onPress={leave} quiet/>
   </ScrollView></View></AppearanceProvider>;
   const status=lab.experiment===1?`Safe ${lab.escort.safeCount()}/${BROOD_SAFE_NEEDED} · arrived ${lab.escort.arrived} · rescued ${lab.escort.rescued} · lost ${lab.escort.lost}`:
-    lab.experiment===2?`Food ${run.harvest.nourishment}/${CURRENT_GOAL}`:`Regent health ${lab.bossPhase.health} · charge ${run.harvest.nourishment}/3`;
-  const meal=run.selection.canClose()?run.harvestPreview():undefined;
+    lab.currentChoice?`Food ${run.harvest.nourishment}/${CURRENT_GOAL}`:`Regent health ${lab.bossPhase.health} · charge ${run.harvest.nourishment}/6 · 3 per hit`;
+  const preview=run.selectionPreview(),meal=preview?.outcome,weekly=lab.experiment===4;
   return <AppearanceProvider value={preferences} onPressSound={uiPress}><View style={styles.root}><View style={styles.main}>
     <View style={styles.sidebar}><ScrollView contentContainerStyle={styles.sidebarContent}>
       <Text style={styles.eyebrow}>PRODUCER LAB</Text><Text style={styles.heading}>{lab.definition?.title}</Text>
-      <Text style={styles.status}>{status}</Text><Text style={styles.status}>Mother {run.integrity}/5 · {Math.ceil(lab.remaining)}s</Text>
+      <Text style={styles.status}>{status}</Text><Text style={styles.status}>{weekly?'No poison allowed':`Mother ${run.integrity}/5`} · {Math.ceil(lab.remaining)}s</Text>
+      {weekly&&meal&&meal.poison>0&&<Text accessibilityLiveRegion="assertive" style={styles.danger}>Poison inside. Change the loop or this attempt ends.</Text>}
       {lab.experiment===3&&<Text style={styles.notice}>{lab.bossPhase.phaseBroken?'SHELL BROKEN':'Shell intact'}</Text>}
       {lab.phase==='playing'&&!lab.paused&&<Button label="Pause" onPress={()=>action(()=>lab.pause())}/>}
       <Text accessibilityLiveRegion="polite" style={styles.body}>{run.selection.rejectionReason||lab.feedback}</Text>
-      {meal&&<Text style={styles.notice}>{meal.food} food · {meal.threats} hunters · {meal.rescued} rescued{meal.bossLayers>0?` · ${meal.bossLayers} Regent hit`:''}{meal.poison>0?` · ${meal.poison} poison, Mother ${Math.max(0,run.integrity-meal.poison)}/5`:' · Clean loop'}</Text>}
+      {meal&&(weekly?<Text style={styles.notice}>{meal.food} food · {meal.poison?'Poisoned loop':'Clean loop'}</Text>:
+        <Text style={styles.notice}>{meal.food} food · {meal.threats} hunters · {meal.rescued} rescued{meal.bossLayers>0?` · ${meal.bossLayers} Regent hit`:''}{meal.poison>0?` · ${meal.poison} poison, Mother ${Math.max(0,run.integrity-meal.poison)}/5`:' · Clean loop'}</Text>)}
       {preferences.clickMode&&run.selection.active&&<><Button label="Capture" disabled={!run.selection.closed} onPress={()=>{touch.captureSelection();interact();}}/>
         <Button label="Cancel loop" quiet onPress={()=>action(()=>{})}/></>}
       <Text style={styles.detail}>{preferences.clickMode?'Tap blue cells, then tap the first cell to close your loop. Tap Capture.':'Draw through blue cells, return to the first cell, then release.'}</Text>
@@ -112,7 +104,7 @@ export function ExperimentsScreen({onBack,preferences=DEFAULT_PREFERENCES}:Exper
       {preferences.clickMode&&run.nudge.targetId>=0&&<Button label="Cancel nudge" quiet onPress={()=>action(()=>{})}/>}
       <Text style={styles.detail}>Pinch to zoom. Move two fingers to look around.</Text>
     </ScrollView></View>
-    <View style={styles.play}><EncounterView run={run} touch={touch} tracers={tracers} feel={feel} onInteraction={interact}
+    <View style={styles.play}><EncounterView run={run} previewIds={preview?.targets??[]} touch={touch} tracers={tracers} feel={feel} onInteraction={interact}
       reducedMotion={preferences.reducedMotion} highContrast={preferences.highContrast} visualQuality={preferences.visualQuality}>
       <LabOverlay lab={lab} reducedMotion={preferences.reducedMotion}/>
     </EncounterView></View>
@@ -137,6 +129,7 @@ export function ExperimentsScreen({onBack,preferences=DEFAULT_PREFERENCES}:Exper
   </View></View></AppearanceProvider>;
 }
 const styles=StyleSheet.create({
+  danger:{color:'#ffb2a1',fontSize:14,lineHeight:20,fontWeight:'600'},
   root:{flex:1,backgroundColor:'#06171c'},main:{flex:1,flexDirection:'row'},menu:{padding:24,gap:14,width:'100%',maxWidth:760,alignSelf:'center'},
   eyebrow:{color:'#9ac8c2',fontSize:10,letterSpacing:1.6},title:{color:'#e3eee4',fontSize:26,fontWeight:'600'},heading:{color:'#dceae0',fontSize:18,fontWeight:'600'},
   body:{color:'#c0d3ce',fontSize:14,lineHeight:21},detail:{color:'#9bb6b4',fontSize:12,lineHeight:18},status:{color:'#c8dda4',fontSize:16,lineHeight:23},notice:{color:'#dbc899',fontSize:13,lineHeight:20},

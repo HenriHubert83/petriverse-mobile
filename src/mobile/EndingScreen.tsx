@@ -39,7 +39,7 @@ export function EndingScreen({session,profile,preferences,onPond,onNewJourney,on
   const pond=sampleHomePond(ending.layout,time,{reducedMotion});
   return <ScrollView style={shared.root} contentContainerStyle={styles.page}>
     <View style={styles.header}><Text accessibilityRole="header" style={styles.title}>{ending.title}</Text>
-      <Text style={styles.subtitle}>{ending.subtitle}</Text></View>
+      <Text style={styles.subtitle}>{session.replay?'Replay complete · your pond and records are unchanged.':ending.subtitle}</Text></View>
     <View style={[styles.content,{minHeight:sceneHeight},!landscape&&styles.portrait]}>
       <View style={styles.pond} accessibilityLabel={`${ending.layout.residents.length} rescued residents gathered around the colony you raised.`}>
         <LivingPond frame={pond} motherDamage={ending.motherDamage}/>
@@ -51,7 +51,7 @@ export function EndingScreen({session,profile,preferences,onPond,onNewJourney,on
         <Text style={styles.survived}>{ending.integrity} health cores survived</Text>
         <Text style={shared.caption}>{ending.food} food gathered</Text>
         <Text accessibilityRole="header" style={styles.remembers}>The pond remembers.</Text>
-        <Text style={shared.body}>Every rescued organism stays in your home pond. These are some of the lives you brought home.</Text>
+        <Text style={shared.body}>{session.replay?'The residents here are from your original journeys.':'Every rescued organism stays in your home pond. These are some of the lives you brought home.'}</Text>
         <Text style={shared.caption}>Next time, follow a different habitat, discover another species, or raise a new kind of colony.</Text>
       </ScrollView>
     </View>

@@ -14,6 +14,8 @@ export class FluidField {
   velocity=new Float64Array(COUNT*2);transport=new Float64Array(COUNT*2);
   readonly wet=new Uint8Array(COUNT);readonly points=new Float64Array(COUNT*2);
   readonly pressure=new Float32Array(COUNT);readonly divergence=new Float32Array(COUNT);
+  private readonly neighborIds=new Uint16Array(COUNT*4);
+  private readonly neighborCounts=new Uint8Array(COUNT);
   sources:WaterSource[]=[];
   private next=new Float64Array(COUNT*2);private offsets=new Float64Array(COUNT*2);
   reset(at:Point,extent:number,seed:number):void{
@@ -27,6 +29,14 @@ export class FluidField {
       this.points[k]=px;this.points[k+1]=py;const d=Math.hypot(px-at.x,py-at.y);
       this.wet[i]=Number(x>0&&y>0&&x<SIZE-1&&y<SIZE-1&&d<extent-8&&d>55);
       if(this.wet[i]){const v=this.ambient({x:px,y:py});this.velocity[k]=v.x;this.velocity[k+1]=v.y;}
+    }
+    // The wet mask changes only on reset. Retain the original pressure
+    // accumulation order so saves and subsequent organism drift stay identical.
+    this.neighborCounts.fill(0);
+    for(let i=0;i<COUNT;i++)if(this.wet[i]){
+      for(const j of [i-1,i+1,i-SIZE,i+SIZE]){
+        if(this.wet[j])this.neighborIds[i*4+this.neighborCounts[i]++]=j;
+      }
     }
     this.project();this.revision++;
   }
@@ -103,8 +113,9 @@ export class FluidField {
       const k=i*2;d[i]=-0.5*this.spacing*(v[k+2]-v[k-2]+v[k+SIZE*2+1]-v[k-SIZE*2+1]);
     }
     for(let pass=0;pass<9;pass++)for(let i=0;i<COUNT;i++){
-      if(!w[i])continue;let sum=0,count=0;
-      for(const j of [i-1,i+1,i-SIZE,i+SIZE])if(w[j]){sum+=p[j];count++;}
+      if(!w[i])continue;
+      const count=this.neighborCounts[i];let sum=0;
+      for(let j=0;j<count;j++)sum+=p[this.neighborIds[i*4+j]];
       p[i]=(d[i]+sum)/Math.max(1,count);
     }
     for(let i=0;i<COUNT;i++){

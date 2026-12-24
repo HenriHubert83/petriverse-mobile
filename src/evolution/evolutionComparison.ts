@@ -66,8 +66,9 @@ export function evolutionSynergy(owned:readonly string[],offered:string):string{
   for(const id of owned){const pair=SYNERGIES[`${offered}|${id}`];if(pair)return pair;}
   return owned.length?`No direct synergy with ${owned.map(id=>mutationDefinition(id)?.name??id).join(', ')}; it opens a different option.`:"First trait: it sets your colony's direction.";
 }
-export function compareEvolution(run:ComparisonRun,offered:string):EvolutionComparison{
-  const afterTraits=run.mutations.includes(offered)?[...run.mutations]:[...run.mutations,offered];
+export function compareEvolution(run:ComparisonRun,offered:string,replaceLast=false):EvolutionComparison{
+  const retained=replaceLast?run.mutations.slice(0,-1):run.mutations;
+  const afterTraits=retained.includes(offered)?[...retained]:[...retained,offered];
   const sample=sampleForEvolution(offered),feeder=run.growthActive?.('feeder')??0;
   const before=evaluateEvolution(run.mutations,sample,feeder),after=evaluateEvolution(afterTraits,sample,feeder);
   let effect='';
@@ -84,7 +85,7 @@ export function compareEvolution(run:ComparisonRun,offered:string):EvolutionComp
     case 'catalyst':effect='Each cyst pays +2 food; unfiltered cysts still poison.';break;
     case 'symbiosis':effect='Each captured hunter also pays +2 food.';break;
   }
-  const synergy=evolutionSynergy(run.mutations,offered),playstyle=PLAYSTYLES[offered]??'';
+  const synergy=evolutionSynergy(retained,offered),playstyle=PLAYSTYLES[offered]??'';
   const lines=[`Example: ${sample.label}.`,`Food ${before.food} → ${after.food}`,
     `Cells ready in ${before.recovery.toFixed(1)}s → ${after.recovery.toFixed(1)}s · loop up to ${before.capacity} → ${after.capacity} cells`];
   if(before.poison!==after.poison||after.poison>0)lines.push(`Poison ${before.poison} → ${after.poison} (each unfiltered cyst costs 1 organelle)`);

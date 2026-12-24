@@ -10,10 +10,10 @@ export interface FieldJournalProps {
   profile:JourneyProfile;onBack:()=>void;onWatch:(speciesId:string)=>void;
   seenSpecies?:readonly string[];readOnly?:boolean;saving?:boolean;error?:string;onRetrySave?:()=>void;
 }
-const filters:{id:JournalFilter;label:string}[]=[{id:'all',label:'All'},{id:'discovered',label:'Discovered'},{id:'undiscovered',label:'Undiscovered'}];
+const filters:{id:JournalFilter;label:string}[]=[{id:'all',label:'All'},{id:'discovered',label:'Discovered'},{id:'undiscovered',label:'Undiscovered'},{id:'unwatched',label:'Unwatched'}];
 export function FieldJournal({profile,onBack,onWatch,seenSpecies=[],readOnly=false,saving,error,onRetrySave}:FieldJournalProps){
   const [filter,setFilter]=useState<JournalFilter>('all'),[selectedId,setSelectedId]=useState('');
-  const entries=useMemo(()=>journalEntries(profile.discovered,filter,seenSpecies),[profile.discovered,filter,seenSpecies]);
+  const entries=useMemo(()=>journalEntries(profile.discovered,filter,seenSpecies,profile.watchedSpecies),[profile.discovered,filter,seenSpecies,profile.watchedSpecies]);
   const progress=journalProgress(profile.discovered,seenSpecies),selected=entries.find(entry=>entry.id===selectedId)??entries[0];
   const select=(entry:JournalEntry)=>setSelectedId(entry.id);
   return <View style={shared.root}>
@@ -23,7 +23,7 @@ export function FieldJournal({profile,onBack,onWatch,seenSpecies=[],readOnly=fal
     <View style={styles.content}>
       <FlatList data={entries} keyExtractor={entry=>entry.id} style={styles.list} contentContainerStyle={styles.listContent}
         extraData={selected?.id} initialNumToRender={6} maxToRenderPerBatch={8} windowSize={5}
-        ListEmptyComponent={<Text style={[shared.caption,styles.empty]}>{filter==='discovered'?'Your first discovery is waiting in the water.':'Every creature in the catalogue has been discovered.'}</Text>}
+        ListEmptyComponent={<Text style={[shared.caption,styles.empty]}>{filter==='unwatched'?'No unwatched discoveries yet.':filter==='discovered'?'Your first discovery is waiting in the water.':'Every creature in the catalogue has been discovered.'}</Text>}
         renderItem={({item,index})=><Pressable onPress={()=>select(item)} accessibilityRole="button"
           accessibilityLabel={`${item.name}, ${index+1} of ${entries.length}${item.known&&item.rare?', rare':''}`}
           accessibilityState={{selected:item.id===selected?.id}}
@@ -37,7 +37,7 @@ export function FieldJournal({profile,onBack,onWatch,seenSpecies=[],readOnly=fal
           <View style={styles.portrait}><CreatureArtwork id={selected.id} size={112} hidden={!selected.known}/></View>
           <Text accessibilityRole="header" style={shared.title}>{selected.name}</Text>
           <Text style={shared.body}>{selected.detail}</Text>
-          {selected.known&&<CollectionButton label={profile.introducedSpecies.includes(selected.id)?'Replay discovery':'Watch discovery'}
+          {selected.known&&<CollectionButton label={profile.watchedSpecies.includes(selected.id)?'Replay discovery':'Watch discovery'}
             onPress={()=>onWatch(selected.id)}/>}
           {!selected.known&&<Text style={shared.caption}>Meet this organism during a journey to reveal its story.</Text>}
         </>:<Text style={shared.body}>Choose another filter to explore the catalogue.</Text>}

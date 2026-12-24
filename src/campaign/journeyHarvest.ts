@@ -19,6 +19,8 @@ import {HabitatEvents} from './habitatEvents';
 import {beginDiscoveries,stepDiscoveries} from './journeyDiscoveries';
 import {formDefinition} from '../content/creatureCatalogue';
 import {trimHabitatBloom} from './journeyHabitats';
+import {advancePassage,launchPassage,moveInCurrent,pearlSite} from './journeyPassage';
+import type {Passage} from './journeyPassage';
 
 export interface EncounterSpec {
   stage:number;mode:'feed'|'rescue'|'purify'|'defend'|'sectors'|'boss';
@@ -26,10 +28,12 @@ export interface EncounterSpec {
   name?:string;lesson?:string;threats?:number;featured?:string;families?:readonly string[];
   hunter?:string;sectorStep?:number;phageLesson?:boolean;
   event?:'migration'|'hatching'|'traveller';eventAt?:number;
+  revision?:1|2;par?:number;currentFork?:boolean;escort?:boolean;
 }
 export interface HarvestOutcome {
   food:number;poison:number;threats:number;rescued:number;purified:number;rawFood:number;
   filtered:number;bossLayers:number;wardens:number;salvage:number;foodBonuses:Record<string,number>;cellsRescued:number;
+  practice?:boolean;armorHits?:number;frenzy?:boolean;escortRescued?:number;
 }
 export interface HarvestResult extends HarvestOutcome {
   valid:true;ids:number[];points:number;captureGrade:string;captureBonus:number;flow:number;flowBonus:number;
@@ -45,13 +49,16 @@ export class JourneyHarvest {
   lossTitle='The mother died.';lossReason='';rotation=0;
   blooms=0;sporesSpawned=0;threatsSpawned=0;nextBloom=18;lastRefill=0;
   visitorAt=-1;visitorSpawned=false;
+  passage:Passage|null=null;
+  fractureSupplied=false;
   constructor(readonly spec:Readonly<EncounterSpec>){}
 
   begin(run:EncounterSimulation):void{
     this.rotation=run.rng.int(0,7);
     for(const area of run.stageIndex===0?[0,3,6]:this.spec.mode==='boss'?[0]:[0,3])this.spawnBloom(run,(this.rotation+area)%8);
     this.nextBloom=run.stageIndex>0?BLOOM_CYCLE:18;
-    if(this.spec.mode==='rescue')this.spawnSpore(run);
+    if(this.spec.escort)launchPassage(run);
+    else if(this.spec.mode==='rescue')this.spawnSpore(run);
     if(this.spec.mode==='boss'){
       const boss=new JourneyBoss(++run.nextEnemyId,run.board,Math.floor(run.stageIndex/4) as 0|1|2);
       run.enemies.push(boss);run.discover(boss.kind);
@@ -81,11 +88,13 @@ export class JourneyHarvest {
     }
     if(run.habitatApplied)trimHabitatBloom(run,run.enemies.slice(first));
   }
-  spawnSpore(run:EncounterSimulation,area=-1):void{
+  spawnSpore(run:EncounterSimulation,area=-1):HarvestOrganism{
     const sector=area<0?(this.rotation+this.sporesSpawned*3+1)%8:area,a=run.board.anchors;
     const at=scale(add(add(a[8+sector],a[16+sector]),a[16+(sector+1)%8]),1/3);
-    const spore=new HarvestOrganism(++run.nextEnemyId,'spore',at,{x:5,y:4},this.sporesSpawned++);
+    const site=this.spec.revision===2&&!this.spec.escort?pearlSite(run,at):at;
+    const spore=new HarvestOrganism(++run.nextEnemyId,'spore',site,{x:5,y:4},this.sporesSpawned++);
     run.enemies.push(spore);run.discover('spore');if(run.creatureContentEnabled)run.assignForm(spore);
+    return spore;
   }
   stepContent(run:EncounterSimulation,delta:number):void{
     if(run.lessonActive()){run.lesson.step(run);return;}
@@ -96,31 +105,40 @@ export class JourneyHarvest {
     }
     while(now>=this.nextBloom&&this.nextBloom<this.spec.duration-18){
       this.spawnBloom(run,(this.rotation+this.blooms*3+1)%8);
-      if(this.spec.mode==='rescue'&&this.rescued<this.spec.target&&run.enemies.filter(b=>b.kind==='spore').length<2)this.spawnSpore(run);
+      if(this.spec.mode==='rescue'&&!this.passage&&this.rescued<this.spec.target&&run.enemies.filter(b=>b.kind==='spore').length<2)this.spawnSpore(run);
       this.nextBloom+=run.stageIndex>0?BLOOM_CYCLE:26;
     }
+    if(this.passage)advancePassage(run);
     this.stepExistingBodies(run,delta);
   }
 
   outcome(ids:readonly number[],run:EncounterSimulation,loopSize=run.selection.path.length):HarvestOutcome{
     const result:HarvestOutcome={food:0,poison:0,threats:0,rescued:0,purified:0,rawFood:0,filtered:0,
       bossLayers:0,wardens:0,salvage:0,foodBonuses:{},cellsRescued:0};
-    let cysts=0;
+    let cysts=0,caughtNuclei=0;
+    const frenzy=run.mutations.includes('frenzy'),power=damage(run.mutations,loopSize);
     for(const body of run.enemies){
       if(!ids.includes(body.id))continue;
+      if(frenzy&&(body.isBoss()?body.canTakePulse()&&this.nourishment>=3&&body.health===1:body.health<=power)){
+        caughtNuclei+=body.nuclei().length;
+      }
       if(body.kind==='food')result.rawFood++;
       else if(body.kind==='cyst')cysts++;
-      else if(body.kind==='spore')result.rescued++;
+      else if(body.kind==='spore'){
+        result.rescued++;
+        if(this.passage?.ids.includes(body.id))result.escortRescued=(result.escortRescued??0)+1;
+      }
       else if(body.kind==='warden')result.wardens++;
       else if(body.isBoss()){
         if(this.nourishment>=3&&body.canTakePulse())result.bossLayers++;
-      }else if(body.health<=damage(run.mutations,loopSize)){
+      }else if(body.health<=power){
         result.threats++;
         if(body instanceof Amoeba&&body.captiveNode>=0)result.cellsRescued++;
         if(body instanceof EcologyEnemy&&['grazer','bacterium'].includes(body.kind))result.salvage+=body.storedFood;
         result.salvage+=body.carriedFood;
-      }
+      }else if(body.kind==='shellback')result.armorHits=(result.armorHits??0)+1;
     }
+    if(frenzy&&caughtNuclei>=3)result.frenzy=true;
     result.food=result.rawFood+result.salvage;result.poison=cysts;
     if(this.spec.mode==='purify'&&result.rawFood===0&&result.rescued===0&&result.threats===0&&ids.length===cysts){
       result.purified=cysts;result.poison=0;
@@ -134,6 +152,11 @@ export class JourneyHarvest {
     if(has('catalyst')&&result.purified===0&&cysts>0)bonuses.catalyst=cysts*2;
     if(run.growthActive('feeder')>0&&result.rawFood>=4&&result.poison===0)bonuses.feeder=run.growthActive('feeder');
     result.food+=Object.values(bonuses).reduce((a,b)=>a+b,0);
+    if(run.lessonActive()){
+      result.food=Math.min(result.rawFood,Math.max(0,run.lesson.limit()-this.nourishment));
+      result.foodBonuses={};
+      if(run.lesson.practice(run))result.practice=true;
+    }
     return result;
   }
   hunterQuota():number{return this.spec.mode==='feed'&&this.spec.generated&&this.spec.stage>=4?2:0;}
@@ -168,7 +191,8 @@ export class JourneyHarvest {
         run.motherDamage.record(body.id,origin,run.board.center,'cyst',[origin]);poisonLeft--;
       }
       if(body.kind==='spore')run.rescuedSpecimens.push({token:`${run.runSeed}:${run.stageIndex}:${body.id}`,
-        form:body.form,stage:run.stageIndex,encounter:run.encounterIndex+1,rare:body.visitor||!!formDefinition(body.form)?.expedition,story:body.story});
+        form:body.form,stage:run.stageIndex,encounter:run.encounterIndex+1,rare:body.visitor||!!formDefinition(body.form)?.expedition,story:body.story,
+        ...(this.spec.revision===2?{loop:{polygon:polygon.map(p=>({...p})),pearl:{...body.nucleus}}}:{})});
       if(body instanceof Amoeba)run.amoebas.rescue(run,body);
       absorbed.push(body.id);
       for(const p of body.nuclei()){positions.push({...p});preyKinds.push(body.kind);preyForms.push(body.form);}
@@ -183,20 +207,22 @@ export class JourneyHarvest {
     run.bankFood(result.food);run.totalFood+=result.food;this.poisonTaken+=result.poison;
     run.integrity=Math.max(0,run.integrity-result.poison);
     this.rescued+=result.rescued;this.purified+=result.purified;this.defended+=result.threats;run.totalRescued+=result.rescued;
+    if(this.passage)this.passage.rescued+=result.escortRescued??0;
     const mastery=captureMastery(run,absorbed,result.poison);
     run.enemies=run.enemies.filter(b=>!absorbed.includes(b.id));
     const center=scale(polygon.reduce(add,{x:0,y:0}),1/polygon.length);
     if(absorbed.length&&run.stageIndex>=2)this.ecology.disturbSurvivors(run,center);
     this.ecology.resolveGates(run);
-    run.kills+=result.rawFood+result.threats;run.bestCapture=Math.max(run.bestCapture,result.rawFood);run.loopsDrawn++;
+    const lesson=run.lessonActive(),kills=(lesson?result.food:result.rawFood)+result.threats;
+    run.kills+=kills;run.bestCapture=Math.max(run.bestCapture,result.rawFood);run.loopsDrawn++;
     let captureGrade='',captureBonus=0,flowBonus=0;
-    if(result.poison===0){
+    if(!lesson&&result.poison===0){
       if(positions.length>=7){captureGrade='Living constellation';captureBonus=300;}
       else if(positions.length>=5){captureGrade='Grand sweep';captureBonus=150;}
       else if(result.rawFood>=2&&result.threats>=1){captureGrade='Balanced harvest';captureBonus=75;}
     }
     const meaningful=result.food>0||result.threats>0||result.rescued>0||result.purified>0||bossLayers>0;
-    if(meaningful&&result.poison===0){
+    if(!lesson&&meaningful&&result.poison===0){
       this.flow=run.stageElapsed-this.lastFlowTime<=FLOW_WINDOW?this.flow+1:1;
       this.lastFlowTime=run.stageElapsed;this.bestFlow=Math.max(this.bestFlow,this.flow);flowBonus=FLOW_STEP*Math.min(this.flow-1,5);
     }else this.flow=0;
@@ -207,16 +233,17 @@ export class JourneyHarvest {
       if(this.cleanFood>=12&&run.integrity>0){this.cleanFood-=12;run.heal(1);}
     }
     let restoredNode=-1;
-    if(run.mutations.includes('frenzy')&&positions.length>=3){restoredNode=nodes[0];run.cells[restoredNode].remaining=0;}
+    if(result.frenzy){restoredNode=nodes[0];run.cells[restoredNode].remaining=0;}
     if(run.mutations.includes('lure'))for(const body of run.enemies){
       if(body.kind==='food'&&polygon.some((p,i)=>distanceToSegment(body.nucleus,p,polygon[(i+1)%polygon.length])<110))body.pullToward(center,22);
     }
     if(run.mutations.includes('residual'))run.residuals.push({polygon:polygon.map(p=>({...p})),remaining:4});
     return {...result,valid:true,ids:[...ids],points,captureGrade,captureBonus,flow:this.flow,flowBonus,
-      polygon:polygon.map(p=>({...p})),positions,preyKinds,preyForms,nodes:[...nodes],kills:result.rawFood+result.threats,
+      polygon:polygon.map(p=>({...p})),positions,preyKinds,preyForms,nodes:[...nodes],kills,
       bodies:positions.length,armorHits,restoredNode,recovery,bossLayers,mastery};
   }
   objectiveCount():number{
+    if(this.passage)return this.passage.arrived+this.passage.rescued;
     switch(this.spec.mode){
       case 'feed':return this.hunterQuota()>0?this.huntersCaptured:this.nourishment;
       case 'rescue':return this.rescued;
@@ -227,6 +254,7 @@ export class JourneyHarvest {
     }
   }
   objectiveLabel():string{
+    if(this.passage)return 'young safe';
     if(this.hunterQuota()>0)return 'hunters captured';
     return {rescue:'spores rescued',purify:'cysts neutralized',defend:'hunters captured',sectors:'feeding sectors',boss:'layers dissolved',feed:'food gathered'}[this.spec.mode];
   }
@@ -234,9 +262,10 @@ export class JourneyHarvest {
   checkCompletion(run:EncounterSimulation):void{
     if(run.state!=='active'||run.lessonActive())return;
     if(run.integrity<=0){
-      this.lossTitle='The mother was poisoned.';this.lossReason='A mixed meal contained more cysts than the colony could survive.';run.state='loss';
+      this.lossTitle='The mother was poisoned.';this.lossReason='A mixed meal cost Mother her last core. Keep purple cysts outside the loop or nudge them away first.';run.state='loss';
     }else if(this.spec.mode==='boss'?run.bossDefeated:
-      this.nourishment>=this.spec.food&&(this.spec.mode==='feed'?this.huntersCaptured>=this.hunterQuota():this.objectiveCount()>=this.spec.target)){
+      (!this.passage||this.passage.arrived>0)&&this.nourishment>=this.spec.food&&
+        (this.spec.mode==='feed'?this.huntersCaptured>=this.hunterQuota():this.objectiveCount()>=this.spec.target)){
       run.finishEncounter();
     }
     if(run.state==='active'&&run.stageElapsed>=this.deadline()){
@@ -252,7 +281,11 @@ export class JourneyHarvest {
       const now=run.stageElapsed;
       const current=run.stageIndex>=8?{x:Math.cos(now*0.025)*0.65,y:Math.sin(now*0.025)*0.65}:
         {x:Math.floor(now/18)%2===0?0.7:-0.7,y:0.18*Math.sin(now*0.1)};
-      for(const body of run.enemies)if(body instanceof HarvestOrganism&&['food','cyst','spore'].includes(body.kind))body.origin=add(body.origin,scale(current,delta));
+      for(const body of run.enemies)if(body instanceof HarvestOrganism&&['food','cyst','spore'].includes(body.kind)){
+        if(body.story==='escort')continue;
+        if(body.story==='channel'||body.story==='shelter')moveInCurrent(run,body,delta);
+        else body.origin=add(body.origin,scale(current,delta));
+      }
     }
   }
 }

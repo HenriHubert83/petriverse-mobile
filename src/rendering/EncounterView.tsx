@@ -42,7 +42,7 @@ function TextureLoader({name,loaded}:{name:TextureKey;loaded:(name:TextureKey,im
   const image=useImage(organismTextures[name]);
   useEffect(()=>{if(image)loaded(name,image);return()=>loaded(name,null);},[image,loaded,name]);return null;
 }
-export function EncounterView({run,touch,tracers,onInteraction,reducedMotion=false,highContrast=false,visualQuality=2,interactive=true,children,feel}:{run:EncounterSimulation;touch:TouchController;tracers:WaterTracers;onInteraction:()=>void;reducedMotion?:boolean;highContrast?:boolean;visualQuality?:0|1|2;interactive?:boolean;children?:React.ReactNode;feel?:GameFeel}){
+export function EncounterView({run,touch,tracers,onInteraction,reducedMotion=false,highContrast=false,visualQuality=2,interactive=true,children,feel,previewIds}:{run:EncounterSimulation;touch:TouchController;tracers:WaterTracers;onInteraction:()=>void;reducedMotion?:boolean;highContrast?:boolean;visualQuality?:0|1|2;interactive?:boolean;children?:React.ReactNode;feel?:GameFeel;previewIds?:readonly number[]}){
   const [size,setSize]=useState({width:0,height:0}),[,refreshCamera]=useState(0),[images,setImages]=useState<Images>({});
   const loaded=useCallback((name:TextureKey,image:SkImage|null)=>setImages(previous=>{
     if((previous[name]??null)===image)return previous;const next={...previous};if(image)next[name]=image;else delete next[name];return next;
@@ -71,7 +71,7 @@ export function EncounterView({run,touch,tracers,onInteraction,reducedMotion=fal
   const currents=run.fluid.sources.slice(0,4).flatMap(c=>[c.x,c.y,c.radial,c.curl]);while(currents.length<16)currents.push(0);
   const fieldImage=images[plateKey],fluidChild=flowImage??fieldImage;
   const fieldUniforms={clock,motion,detail:highContrast?0:visualQuality,dish:look.biome,water_grade:look.waterGrade,water_base:look.waterBase.slice(),plate_turn:look.plateTurn,plate_scale:look.plateScale,plate_offset:look.plateOffset,light_direction:look.lightDirection,sediment:highContrast?look.sediment*.45:look.sediment,impulses,currents,strokes:wake.strokes.flat(),stroke_strengths:Array.from(wake.strengths),fluid_enabled:flowImage?1:0,plateSize:[fieldImage?.width()??1,fieldImage?.height()??1]};
-  const fieldChildren=<><ImageShader image={fluidChild??null} fit="none" tx="clamp" ty="clamp" sampling={{filter:FilterMode.Linear}}/><ImageShader image={fieldImage??null} fit="none" tx="clamp" ty="clamp"/></>;
+  const fieldChildren=<><ImageShader image={fluidChild??null} fit="none" tx="clamp" ty="clamp" sampling={{filter:FilterMode.Linear}}/><ImageShader image={fieldImage??null} fit="none" tx="clamp" ty="clamp" sampling={{filter:FilterMode.Linear}}/></>;
   const wanted=[...new Set<TextureKey>(['cell',mother,plateKey,'pondLife',...run.motherDamage.bites.map(b=>textureKey(b.kind,b.form)),...run.enemies.map(b=>textureKey(b.kind,b.form)),...(run.phages.clusters.length||run.phages.bursts.length?['phage' as const]:[]),...run.clots.flatMap(c=>c.positions.map((_,i)=>textureKey(c.preyKinds[i]??'food',c.preyForms[i])))])];
   const effect=useMemo(()=>{try{return Skia.RuntimeEffect.Make(membraneShader);}catch{return null;}},[]);
   const pan=useMemo(()=>{
@@ -100,17 +100,9 @@ export function EncounterView({run,touch,tracers,onInteraction,reducedMotion=fal
   },[touch,size.width,size.height]);
   const view=touch.view,center=run.board.center,radius=run.board.dishRadius;
   const clip=useMemo(()=>Skia.PathBuilder.Make().addCircle(center.x,center.y,radius).detach(),[center.x,center.y,radius]);
-  const selected=new Set(run.selection.path),preview=new Set(run.preview());
+  const selected=new Set(run.selection.path),preview=new Set(previewIds??run.preview());
   const recovery=new Map<number,Point>();for(const clot of run.clots)clot.nodes.forEach((n,i)=>recovery.set(n,clot.cellPosition(i,reducedMotion)));
-  const dustBuckets=new Map<string,{points:Point[];path:string;size:number;opacity:number;color:string}>();
-  for(const mote of tracers.motes.slice(0,!reducedMotion&&tracers.visible?Math.min(tracers.visibleCount,[240,560,960][visualQuality]):0)){
-    const speed=Math.min(60,Math.hypot(mote.velocity.x,mote.velocity.y)),glint=mote.glints?Math.max(0,Math.sin(clock*mote.rate+mote.phase))**24:0;
-    const size=Math.max(.5,Math.round(mote.size*2*4)/4),opacity=Math.round((.43+glint*.55+smooth(5,24,speed)*.18)*mote.depth*8)/8,color=glint>.5?'#f0fafa':'#c2e3f0',key=`${size}:${opacity}:${color}`;
-    let bucket=dustBuckets.get(key);if(!bucket){bucket={points:[],path:'',size,opacity,color};dustBuckets.set(key,bucket);}bucket.points.push(mote.at);
-    const tail=Math.min(2.5,speed*.055),length=Math.hypot(mote.velocity.x,mote.velocity.y),tailKey=`tail:${Math.round(opacity*4)/4}`;
-    let trail=dustBuckets.get(tailKey);if(!trail){trail={points:[],path:'',size:.5,opacity:Math.round(opacity*4)/4*.2,color};dustBuckets.set(tailKey,trail);}
-    if(length>0)trail.path+=`M${mote.at.x},${mote.at.y}L${mote.at.x-mote.velocity.x/length*tail},${mote.at.y-mote.velocity.y/length*tail}`;
-  }
+  const dustBuckets=tracers.drawBatches(clock,visualQuality,reducedMotion);
   const tissueMotion:MotionBatch=new Map();
   if(visualQuality===2&&!reducedMotion&&!highContrast){
     appendTissueMotion(tissueMotion,center,120,0,{...common,...motherTissue(run,false)});
@@ -139,8 +131,7 @@ export function EncounterView({run,touch,tracers,onInteraction,reducedMotion=fal
         <Group clip={clip}>
           {!highContrast&&fieldImage&&fluidChild&&<PondAmbient look={look} clock={clock} motion={motion} quality={visualQuality} fluid={run.fluid} image={images.pondLife} fieldEffect={effects.field} fieldUniforms={fieldUniforms} fieldChildren={fieldChildren} traveller={event?.kind==='traveller'&&event.age>=0?{position:event.position,strength:event.strength}:undefined}/>}
           {[...dustBuckets].map(([key,b])=><Group key={`dust${key}`} opacity={b.opacity}>
-            {b.points.length>0&&<Points points={b.points} mode="points" strokeWidth={b.size} strokeCap="round" color={b.color}/>}
-            {b.path.length>0&&<Path path={b.path} strokeWidth={b.size} style="stroke" color={b.color}/>}
+            {b.points.length>0&&<Points points={b.points} mode={b.mode} strokeWidth={b.size} strokeCap={b.mode==='points'?'round':'butt'} color={b.color}/>}
           </Group>)}
           {run.residuals.map((m,i)=><Path key={`res${i}`} path={pathFor(m.polygon,true)} color="#81c2c0" style="stroke" strokeWidth={3} opacity={m.remaining/4*0.3}/>)}
           {run.harvest.ecology.warningSites(run).map((w,i)=><Circle key={`warn${i}`} cx={w.position.x} cy={w.position.y} r={18+Math.sin(clock*3)*3} style="stroke" strokeWidth={2} color="#e7c591" opacity={0.6}/>)}

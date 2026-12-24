@@ -1,4 +1,5 @@
-import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {LoopPortrait} from './LoopPortrait';
+import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {AppState,BackHandler,ScrollView,StyleSheet,View} from 'react-native';
 import {JourneySession} from '../campaign/journeySession';
 import {dishForStage} from '../campaign/journeyPlan';
@@ -6,7 +7,8 @@ import {JourneyBoss} from '../campaign/journeyBoss';
 import {mutationDefinition} from '../evolution/mutations';
 import {EncounterView} from '../rendering/EncounterView';
 import {WaterTracers} from '../rendering/waterTracers';
-import {SimulationClock} from './simulationClock';
+import {CurrentOverlay,EscortOverlay} from './CurrentOverlay';
+import {RenderDeadline,SimulationClock} from './simulationClock';
 import {TouchController} from './touchController';
 import {AppText as Text,AppPressable as Pressable} from './AccessibleText';
 import {habitatChoicePending,habitatName,habitatOptions} from '../campaign/journeyHabitats';
@@ -45,10 +47,13 @@ export function GameScreen({session,onSave,onInterrupted,onHome,onNewJourney,onR
   useEffect(()=>{touch.configure(preferences);},[touch,preferences.clickMode,preferences.assistedClosure]);
   const tracers=useMemo(()=>new WaterTracers(),[run]);
   const feedback=useMemo(()=>new CaptureFeedback(),[run]);
-  const updateFeedback=useCallback((delta:number)=>{
-    const serial=feedback.warningSerial;feedback.observe(run,delta);
+  // Project once for this presentation. Feedback reads the same moving
+  // targets as the sidebar and the highlighted bodies. Release rechecks.
+  const preview=run.selectionPreview();
+  useLayoutEffect(()=>{
+    const serial=feedback.warningSerial;feedback.observe(run,0,preview);
     if(feedback.warningSerial!==serial)onSoundCue({name:'warning',gain:.35,pitch:1});
-  },[feedback,run,onSoundCue]);
+  },[feedback,run,preview,onSoundCue]);
   const [feel]=useState(()=>new GameFeel());
   const updateFeel=useCallback((delta:number)=>{
     feel.update(run,delta,{reducedMotion:preferences.reducedMotion,quality:preferences.visualQuality,journeyComplete:session.finished,encounterTotal:session.route.length});
@@ -63,8 +68,8 @@ export function GameScreen({session,onSave,onInterrupted,onHome,onNewJourney,onR
     session.observeCompletion();
     if(observed.current.state!==run.state){observed.current.state=run.state;onSave(session);}
   },[session,run,onSave]);
-  const interaction=useCallback(()=>{updateFeedback(0);observeState();updateFeel(0);refresh();},[updateFeedback,observeState,updateFeel,refresh]);
-  const running=appActive&&run.state!=='paused';
+  const interaction=useCallback(()=>{observeState();updateFeel(0);refresh();},[observeState,updateFeel,refresh]);
+  const running=appActive&&run.state!=='paused'&&run.state!=='brief';
   useEffect(()=>{
     const subscription=AppState.addEventListener('change',state=>{
       const active=state==='active';
@@ -85,24 +90,24 @@ export function GameScreen({session,onSave,onInterrupted,onHome,onNewJourney,onR
   },[run,touch,session,onSave,onHome,refresh,evolutionReveal]);
   useEffect(()=>{
     if(!running)return;
-    const clock=new SimulationClock();let frame=0,lastRender=-Infinity,cancelled=false;
+    const clock=new SimulationClock(),render=new RenderDeadline();let frame=0,cancelled=false;
     const tick=(now:number)=>{
       if(cancelled)return;clock.advance(now,true,delta=>{
         const pace=preferences.deliberateCapture&&run.state==='active'&&run.selection.closed ? .35 : 1;
-        session.update(delta*pace);updateFeedback(delta);updateFeel(delta);
+        session.update(delta*pace);feedback.advance(delta);updateFeel(delta);
       });observeState();
-      if(now-lastRender>=1000/30){
-        const offers=discoveryOffers.poll(run,discoveryProfile.current);
+      if(render.due(now)){
+        const offers=session.replay?[]:discoveryOffers.poll(run,discoveryProfile.current);
         if(offers.length)onProfileChange(current=>markFilmOffered(current,offers));
         tracers.sync(run.fluid.clock,preferences.reducedMotion?0:1,run.fluid,{key:`${session.seed}:${session.index}`,dustSeed:session.seed^session.index},preferences.visualQuality);
-        lastRender=now;refresh();
+        refresh();
       }
       const aftermath=run.clots.length||run.motherDamage.active()||run.amoebas.releases.length||run.phages.bursts.length;
       if(['complete','loss'].includes(run.state)&&!aftermath&&session.progressionReady){refresh();return;}
       frame=requestAnimationFrame(tick);
     };
     frame=requestAnimationFrame(tick);return()=>{cancelled=true;cancelAnimationFrame(frame);clock.reset();};
-  },[run,running,session,tracers,updateFeedback,updateFeel,refresh,observeState,preferences.deliberateCapture,preferences.reducedMotion,preferences.visualQuality,discoveryOffers,onProfileChange]);
+  },[run,running,session,tracers,feedback,updateFeel,refresh,observeState,preferences.deliberateCapture,preferences.reducedMotion,preferences.visualQuality,discoveryOffers,onProfileChange]);
   const changed=()=>{observed.current={run:session.current,state:session.current.state};onSave(session);refresh();};
   const pause=()=>{touch.cancel();run.togglePause();changed();};
   const advance=(id:string)=>{touch.cancel();if(session.chooseEvolution(id)){if(id!=='continue'&&id!=='repair')setEvolutionReveal(id);changed();}};
@@ -123,7 +128,7 @@ export function GameScreen({session,onSave,onInterrupted,onHome,onNewJourney,onR
     <View style={styles.main}>
       <View style={[styles.sidebar,{width:sidebarWidth}]}>
         <View style={styles.sideHeader}>
-          <Text style={styles.brand}>PETRIVERSE</Text>
+          <Text style={styles.brand}>{session.replay?'REPLAY':'PETRIVERSE'}</Text>
           <View style={styles.pauseSlot}>
             {(run.state==='active'||run.state==='paused')&&<Pressable accessibilityRole="button"
               accessibilityLabel={run.state==='paused'?'Resume':'Pause'}
@@ -139,16 +144,19 @@ export function GameScreen({session,onSave,onInterrupted,onHome,onNewJourney,onR
           <Text style={styles.encounterName}>{spec.name}</Text>
           <View style={styles.metrics}>
             <View style={styles.metric}><Text style={styles.label}>MOTHER</Text><Text style={styles.value}>{run.integrity} / {run.maxIntegrity}</Text></View>
-            <View style={styles.metric}><Text style={styles.label}>{spec.mode==='boss'?'PULSE FOOD':'FOOD'}</Text><Text style={styles.value}>{harvest.nourishment} / {spec.mode==='boss'?3:spec.food}</Text></View>
+            <View style={styles.metric}><Text style={styles.label}>{spec.mode==='boss'?'PULSE FOOD':'FOOD'}</Text><Text style={styles.value}>{harvest.nourishment} / {spec.mode==='boss'?6:spec.food}</Text></View>
           </View>
-          {spec.mode!=='feed'||harvest.hunterQuota()>0?<Text style={styles.detail}>{harvest.objectiveCount()} / {progressTarget} {harvest.objectiveLabel()}</Text>:null}
+          {spec.mode==='boss'&&<Text style={styles.detail}>3 food per hit</Text>}
+          {harvest.passage?<Text style={styles.detail}>{Math.min(progressTarget,harvest.objectiveCount())} / {progressTarget} safe · {Math.min(1,harvest.passage.arrived)} / 1 reached shore</Text>:
+          spec.mode!=='feed'||harvest.hunterQuota()>0?<Text style={styles.detail}>{harvest.objectiveCount()} / {progressTarget} {harvest.objectiveLabel()}</Text>:null}
           <Text style={styles.timer}>{lesson?'Take your time':`${timeLeft(harvest.deadline()-run.stageElapsed)} left`}</Text>
           {(run.state==='complete'||run.state==='loss')&&!session.progressionReady&&<Text style={styles.notice}>{run.state==='complete'?'Your colony is settling…':'The pond grows quiet…'}</Text>}
           {run.state==='active'&&<>
             {run.selection.active&&<>{preferences.clickMode&&<Button label="Capture" disabled={!run.selection.closed} onPress={()=>{touch.captureSelection();interaction();}}/>}
-              <Button label="Cancel loop" quiet onPress={()=>{touch.cancel();refresh();}}/></>}
-            {run.nudge.targetId>=0&&<Button label="Cancel nudge" quiet onPress={()=>{touch.cancel();refresh();}}/>}
-            <GameplayGuidance run={run} clickMode={preferences.clickMode} feedback={feedback}/>
+              <Button label="Cancel loop" quiet onPress={()=>{touch.cancel();interaction();}}/></>}
+            {run.nudge.targetId>=0&&<Button label="Cancel nudge" quiet onPress={()=>{touch.cancel();interaction();}}/>}
+            {run.lesson.canContinue(run)&&<Button label="Continue" onPress={()=>{touch.cancel();if(run.lesson.continue(run)){interaction();onSave(session);}}}/>}
+            <GameplayGuidance preview={preview} run={run} clickMode={preferences.clickMode} feedback={feedback}/>
           </>}
           {run.state==='active'&&pendingDiscovery&&!run.selection.active&&run.nudge.targetId<0&&<View style={styles.guidance}>
             <Text style={styles.guideTitle}>New discovery · {creatureFilm(pendingDiscovery)?.name}</Text>
@@ -164,8 +172,11 @@ export function GameScreen({session,onSave,onInterrupted,onHome,onNewJourney,onR
         </ScrollView>
       </View>
       <View style={styles.play}>
-        <EncounterView run={run} touch={touch} tracers={tracers} feel={feel} onInteraction={interaction}
-          reducedMotion={preferences.reducedMotion} highContrast={preferences.highContrast} visualQuality={preferences.visualQuality}/>
+        <EncounterView previewIds={preview?.targets??[]} run={run} touch={touch} tracers={tracers} feel={feel} onInteraction={interaction}
+          reducedMotion={preferences.reducedMotion} highContrast={preferences.highContrast} visualQuality={preferences.visualQuality}>
+          {spec.currentFork&&run.state==='active'&&<CurrentOverlay center={run.board.center} choice={run.habitatChoice==='refuge'?'shelter':'channel'} time={preferences.reducedMotion?0:run.stageElapsed}/>}
+          {harvest.passage&&run.state==='active'&&<EscortOverlay center={run.board.center} swimmers={run.enemies.filter(b=>b.story==='escort')}/>}
+        </EncounterView>
       </View>
       {run.state!=='active'&&(!['complete','loss'].includes(run.state)||session.progressionReady)&&<View style={styles.overlay}>
         <ScrollView style={styles.card} contentContainerStyle={styles.cardContent}>
@@ -183,14 +194,14 @@ export function GameScreen({session,onSave,onInterrupted,onHome,onNewJourney,onR
             {growth<0&&run.stageIndex===2&&run.growthRoles[1]&&<Text style={styles.detail}>New organelle: {run.growthRoles[1]}</Text>}
             {growth<0&&run.stageIndex===8&&run.growthRoles[5]&&<Text style={styles.detail}>New organelle: {run.growthRoles[5]}</Text>}
             {growth<0&&habitatPending&&<>
-              <Text style={styles.title}>Choose your habitat</Text><Text style={styles.body}>Where will your colony feed next?</Text>
+              <Text style={styles.title}>{spec.currentFork?'Choose your current':'Choose your habitat'}</Text><Text style={styles.body}>{spec.currentFork?'Follow a fast stream or gather food in quieter pockets.':'Where will your colony feed next?'}</Text>
               <View style={styles.offers}>{habitatOptions(run).map(option=><View key={option.id} style={styles.offer}>
                 <Text style={styles.encounterName}>{option.name}</Text>{option.bullets.map(bullet=><Text key={bullet} style={styles.body}>{bullet}</Text>)}
                 <Button label={option.action} onPress={()=>{if(session.chooseHabitat(option.id))changed();}}/>
               </View>)}</View>
             </>}
             {growth<0&&!habitatPending&&<>
-              {run.stageIndex>=2&&run.stageIndex%4!==3&&run.habitatContentEnabled&&<Text style={styles.notice}>{habitatName(run.stageIndex,run.habitatChoice)}</Text>}
+              {run.stageIndex>=2&&run.stageIndex%4!==3&&run.habitatContentEnabled&&<Text style={styles.notice}>{spec.currentFork?habitatOptions(run).find(o=>o.id===run.habitatChoice)?.name:habitatName(run.stageIndex,run.habitatChoice)}</Text>}
               <Button label={session.index===0?'Begin the journey':'Enter the water'} onPress={()=>{session.begin();changed();}}/>
             </>}
             {session.index===0&&<Text style={styles.detail}>{preferences.clickMode?'Tap blue cells to build a loop. Tap the first cell, then Capture.':'Drag between blue cells to draw a loop. Return to the first cell and release.'}</Text>}
@@ -209,6 +220,11 @@ export function GameScreen({session,onSave,onInterrupted,onHome,onNewJourney,onR
           </>}
           {run.state==='loss'&&<>
             <Text style={styles.title}>{harvest.lossTitle}</Text><Text style={styles.body}>{harvest.lossReason}</Text>
+            {run.lastCapture&&<>
+              <LoopPortrait polygon={run.lastCapture.polygon} positions={run.lastCapture.positions} kinds={run.lastCapture.preyKinds}
+                danger={run.lastCapture.poison>0} label={`Last loop with ${run.lastCapture.nodes.length} cells and ${run.lastCapture.poison} poison`}/>
+              {run.lastCapture.poison>0&&<Text style={styles.notice}>Pink crosses mark cysts in the loop. Nudge one aside before closing.</Text>}
+              <Text style={styles.detail}>Last loop · {run.lastCapture.food} food · {run.lastCapture.poison} poison · {run.lastCapture.threats} hunters · {run.lastCapture.rescued} rescued</Text></>}
             <Button label="Retry this encounter" onPress={()=>{touch.cancel();session.retry();changed();}}/>
             <Text style={styles.detail}>Return with the colony and food you brought into this encounter.</Text>
           </>}

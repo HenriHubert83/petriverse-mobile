@@ -5,9 +5,9 @@ import {Board} from '../geometry/board';
 import {Cell} from '../geometry/cell';
 import {Clot} from '../geometry/clot';
 import {InputController} from '../geometry/inputController';
-import {segmentsIntersect} from '../geometry/loopGeometry';
+import {polygonFor,segmentsIntersect} from '../geometry/loopGeometry';
 import type {Point} from '../geometry/loopGeometry';
-import {commitJourney,targets} from '../geometry/loopResolver';
+import {commitJourney,enclosed} from '../geometry/loopResolver';
 import type {CapturePlan,InvalidCapture,Target} from '../geometry/loopResolver';
 import {maximum} from '../evolution/captureRules';
 import {Drifter,add,sub,scale,unit,smooth} from '../ecology/drifter';
@@ -16,7 +16,7 @@ import {AmoebaSystem} from '../ecology/amoebaSystem';
 import {PhageSystem} from '../ecology/phageSystem';
 import {CystNudge,COOLDOWN} from '../ecology/cystNudge';
 import {JourneyHarvest} from '../campaign/journeyHarvest';
-import type {EncounterSpec,HarvestResult} from '../campaign/journeyHarvest';
+import type {EncounterSpec,HarvestOutcome,HarvestResult} from '../campaign/journeyHarvest';
 import {completeMastery} from '../campaign/journeyMastery';
 import type {MasteryAward} from '../campaign/journeyMastery';
 import {FluidField} from './fluidField';
@@ -31,8 +31,12 @@ import type {ColonyId} from '../campaign/journeyPlan';
 
 export type EncounterState='brief'|'active'|'paused'|'complete'|'loss';
 export type GrowthRole='guard'|'feeder';
-export interface RescuedSpecimen {token:string;form:string;stage:number;encounter:number;rare:boolean;story:string}
+export interface RescueLoop {polygon:Point[];pearl:Point}
+export interface RescuedSpecimen {token:string;form:string;stage:number;encounter:number;rare:boolean;story:string;loop?:RescueLoop}
 export type CaptureResult=InvalidCapture|(HarvestResult&{strain:number});
+export interface SelectionPreview {
+  targets:readonly number[];polygon:readonly Point[];outcome:HarvestOutcome;
+}
 export interface EncounterOptions {
   seed?:number;waterSeed?:number;encounterIndex?:number;maxIntegrity?:number;integrity?:number;
   biomass?:number;mutations?:readonly string[];growthRoles?:Readonly<Record<number,GrowthRole>>;
@@ -109,8 +113,22 @@ export class EncounterSimulation {
   targetSnapshot():Target[]{
     return this.enemies.map(b=>({id:b.id,position:{...b.nucleus},nuclei:b.nuclei().map(p=>({...p})),health:b.health,kind:b.kind,eligible:b.canTakePulse()}));
   }
-  preview():number[]{
-    return this.state==='active'&&this.selection.canClose()?targets(this.selection.path,this.board,id=>this.isReady(id),this.targetSnapshot(),this.maxVertices):[];
+  private selectedTargets(){
+    if(this.state!=='active'||!this.selection.canClose())return null;
+    const polygon=polygonFor(this.selection.path,this.board.anchors),targets:number[]=[];
+    // The preview uses the same enclosure rule as release, without deep-copying
+    // every moving body for a read-only query.
+    for(const body of this.enemies){
+      if(enclosed({id:body.id,position:body.nucleus,nuclei:body.nuclei(),health:body.health,eligible:body.canTakePulse()},polygon))targets.push(body.id);
+    }
+    return {polygon,targets};
+  }
+  preview():number[]{return this.selectedTargets()?.targets??[];}
+  // Share this snapshot within one render only. A stationary loop can gain
+  // poison, lose food or meet a newly opened boss between frames.
+  selectionPreview():SelectionPreview|null{
+    const view=this.selectedTargets();
+    return view&&{...view,outcome:this.harvest.outcome(view.targets,this)};
   }
   harvestPreview(){return this.harvest.outcome(this.preview(),this);}
   commitHarvest(plan:CapturePlan):HarvestResult{return this.harvest.commit(plan,this);}
@@ -152,7 +170,9 @@ export class EncounterSimulation {
   finishEncounter():void{
     if(this.state!=='active'||this.integrity<=0)return;
     this.selection.cancel();this.nudge.cancel();this.amoebas.releaseAll(this);completeMastery(this);
-    const health=this.integrity*50,swift=this.stageIndex>0&&this.harvest.spec.mode!=='boss'?Math.trunc(Math.max(0,this.harvest.deadline()-this.stageElapsed))*2:0;
+    // The bonus ends at par. The encounter stays playable until its full deadline.
+    const par=this.harvest.spec.par??this.harvest.deadline();
+    const health=this.integrity*50,swift=this.stageIndex>0&&this.harvest.spec.mode!=='boss'?Math.trunc(Math.max(0,par-this.stageElapsed))*2:0;
     this.score+=health+swift;this.stageBonus={health,swift,flow:this.harvest.bestFlow};this.state='complete';
     // Campaign progression will consume this state and add end-of-journey bonuses.
   }

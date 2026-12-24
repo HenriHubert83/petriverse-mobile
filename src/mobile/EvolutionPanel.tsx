@@ -16,21 +16,23 @@ function Action({title,onPress,disabled=false,secondary=false}:{title:string;onP
 export function EvolutionPanel({session,onChoose,reducedMotion=false}:{session:JourneySession;onChoose:(id:string)=>void;reducedMotion?:boolean}){
   const [detailed,setDetailed]=useState(false),run=session.current,cost=session.evolutionCost(),ready=session.progressionReady;
   const seconds=useEvolutionClock(`${session.seed}:${session.index}`,reducedMotion),{highContrast}=useAppearance();
+  const swap=session.canExchange(),retained=swap?run.mutations.slice(0,-1):run.mutations;
   const guided=run.mutations.length===0&&session.offers.length===2,next=session.route[session.index+1];
   if(session.finished)return null;
   return <View style={styles.panel}>
-    <Text style={styles.heading}>{session.offers.length?(guided?'Choose how you like to capture':'Improve your colony'):'A moment to recover'}</Text>
+    <Text style={styles.heading}>{swap?'Exchange your sixth trait':session.offers.length?(guided?'Choose how you like to capture':'Improve your colony'):'A moment to recover'}</Text>
     <Text style={styles.body}>{run.biomass} food saved · {run.integrity}/{run.maxIntegrity} health</Text>
     {!!session.offers.length&&<>
+      {swap?<Text style={styles.detail}>Replace {mutationDefinition(run.mutations[5])?.name} for free or keep your current traits. Your first five stay with you.</Text>:<>
       <Text style={styles.detail}>Evolution {run.mutations.length+1} of 6. Each lasts until this journey ends.</Text>
-      <Text style={styles.body}>{run.biomass>=cost?`Upgrades cost ${cost} food · ${run.biomass-cost} left afterward`:`Upgrades cost ${cost} food · need ${cost-run.biomass} more`}</Text>
+      <Text style={styles.body}>{run.biomass>=cost?`Upgrades cost ${cost} food · ${run.biomass-cost} left afterward`:`Upgrades cost ${cost} food · need ${cost-run.biomass} more`}</Text></>}
       <Action secondary title={detailed?'Show cards':'Compare details'} onPress={()=>setDetailed(value=>!value)}/>
       <View style={styles.cards}>{session.offers.map(id=>{
         const definition=mutationDefinition(id);if(!definition)return null;
-        const comparison=compareEvolution(run,id),before=comparison.before,after=comparison.after,canBuy=ready&&run.biomass>=cost;
+        const comparison=compareEvolution(run,id,swap),before=comparison.before,after=comparison.after,canBuy=ready&&run.biomass>=cost;
         return <View key={id} style={[styles.card,highContrast&&styles.contrastCard]}>
           {!detailed&&(guided?<GuidedEvolutionDemo offered={id} seconds={seconds} reducedMotion={reducedMotion}/>:
-            <EvolutionSpecimens run={run} owned={[...run.mutations,id]} clock={seconds} reducedMotion={reducedMotion}/>)}
+            <EvolutionSpecimens run={run} owned={[...retained,id]} clock={seconds} reducedMotion={reducedMotion}/>)}
           <Text style={styles.role}>{guided?(id==='fission'?'FASTER SMALL CAPTURES':'MORE FOOD FROM LARGE CAPTURES'):definition.role}</Text>
           <Text style={styles.name}>{definition.name}</Text>
           <Text style={styles.body}>{definition.summary}</Text>
@@ -52,7 +54,7 @@ export function EvolutionPanel({session,onChoose,reducedMotion=false}:{session:J
           </>}
           <Text style={styles.detail}>Tradeoff: {definition.tradeoff}</Text>
           {!detailed&&<Text style={styles.detail}>Short links · see Compare details</Text>}
-          <View style={styles.footer}><Action title={run.biomass<cost?`Need ${cost-run.biomass} more food`:`Evolve for ${cost} food`}
+          <View style={styles.footer}><Action title={swap?'Exchange for free':run.biomass<cost?`Need ${cost-run.biomass} more food`:`Evolve for ${cost} food`}
             disabled={!canBuy} onPress={()=>onChoose(id)}/></View>
         </View>;
       })}</View>
@@ -63,8 +65,8 @@ export function EvolutionPanel({session,onChoose,reducedMotion=false}:{session:J
     {!ready&&<Text accessibilityLiveRegion="polite" style={styles.accent}>Your colony is settling. Capture and recovery finish before you continue.</Text>}
     {next&&<Text style={styles.detail}>Next: {next.name}</Text>}
     <View style={styles.actions}>
-      <Action title="Continue without spending" onPress={()=>onChoose('continue')} disabled={!ready}/>
-      {run.integrity<run.maxIntegrity&&<Action secondary title="Heal up to 2 · 6 food" onPress={()=>onChoose('repair')} disabled={!ready||run.biomass<6}/>}
+      <Action title={swap?'Keep current traits':'Continue without spending'} onPress={()=>onChoose('continue')} disabled={!ready}/>
+      {run.integrity<run.maxIntegrity&&<Action secondary title={`Heal ${session.repairPreview()} · 6 food`} onPress={()=>onChoose('repair')} disabled={!ready||run.biomass<6}/>}
     </View>
   </View>;
 }
